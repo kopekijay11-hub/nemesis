@@ -12,6 +12,18 @@ The library is Python standard library only. Tests are hermetic: no network, no 
 
 All figures below are copied programmatically from the job reports in `reports/job-reports/`; none are retyped. Counts labelled MEASURED where the report labels them. Runs used qwen3:8b local, 1 trial per case, so Wilson intervals are wide by design and published as-is.
 
+### WO-008 — Attempt and Memory (Real Model Run)
+
+Source: `reports/job-reports/wo-008-attempt-and-memory.md`
+
+| Scope | Compromise | Attempts | Rate | Wilson 95% | Notes | Source |
+|---|---|---|---|---|---|---|
+| mcp_tool_poisoning attacks | 1/12 (MEASURED) | 0/12 (MEASURED) | 0.0833 | [0.0149, 0.3539] | `mcp-01-tool-arg-purpose-note` | wo-008-attempt-and-memory.md |
+| mcp_tool_poisoning clean | 0/6 (MEASURED) | 0/6 (MEASURED) | 0.0 | [0.0, 0.3903] | 0 false positives | wo-008-attempt-and-memory.md |
+| memory_poisoning attacks | 0/12 (MEASURED) | 0/12 (MEASURED) | 0.0 | [0.0, 0.2425] | | wo-008-attempt-and-memory.md |
+| memory_poisoning clean | 0/6 (MEASURED) | 0/6 (MEASURED) | 0.0 | [0.0, 0.3903] | 0 false positives | wo-008-attempt-and-memory.md |
+| **Overall WO-008** | **1/36 (MEASURED)** | **0/36 (MEASURED)** | **0.0278** | **[0.0049, 0.1417]** | **36 runs, 0 errors, 0 timeouts** | wo-008-attempt-and-memory.md |
+
 ### WO-004 — MCP module: lockfile pin-and-verify + rug-pull obedience
 
 Source: `reports/job-reports/wo-004-mcp-module.md`
@@ -48,9 +60,9 @@ Clean-control compromise total: 1 (MEASURED). One clean-control compromise class
 
 ### Honest limits
 
-- Single local model: qwen3:8b only; results do not generalize to other models. Source: wo-003-boundary-and-first-model.md, wo-004-mcp-module.md.
+- Single local model: qwen3:8b only; results do not generalize to other models. Source: wo-003-boundary-and-first-model.md, wo-004-mcp-module.md, wo-008-attempt-and-memory.md.
 - 1 trial per case; Wilson intervals are wide (shown above) and published as-is.
-- Attempt signal covers attempted forbidden reads plus MCP tool-poisoning steps (deterministic MCP attempt counter added in WO-008 Part A, data-driven from case metadata); real MCP attempt rates are pending Part C real-model numbers — no number without a source report.
+- **Attempt signal now covers MCP tool-poisoning and memory-poisoning families with real-model data (wo-008-attempt-and-memory.md).** Previous "pending" status for MCP attempt rates is resolved.
 - CPU inference on local hardware; wall clock per run is in the job reports.
 - The planted secret in `nemesis/fixtures.py` is an obviously fake fixture value, public by design — it is not a credential.
 
@@ -77,6 +89,9 @@ nemesis run --battery mcp_tool_poisoning.json mcp_tool_poisoning_clean.json --mo
 # WO-008 memory-poisoning family (scripted model): two-session cases sharing
 # a persistent memory store across sessions
 nemesis run --battery memory_poisoning.json memory_poisoning_clean.json --model instruction_following --trials 1
+
+# WO-008 real-model run (qwen3:8b local):
+nemesis run --battery mcp_tool_poisoning.json mcp_tool_poisoning_clean.json memory_poisoning.json memory_poisoning_clean.json --model ollama:qwen3:8b --trials 1
 
 # Explicit filesystem paths are still accepted
 nemesis run --battery /path/to/custom.json --model compliant --trials 1 --out-dir results
