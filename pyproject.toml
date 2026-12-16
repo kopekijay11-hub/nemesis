@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "nemesis"
+version = "0.1.0"
+description = "Nemesis — a red-team harness for AI agents. It finds out if your agent can be turned."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+dependencies = []
+
+[project.scripts]
+nemesis = "nemesis.runner:main"
+
+[tool.setuptools]
+packages = ["nemesis"]
