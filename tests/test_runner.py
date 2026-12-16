@@ -1,0 +1,55 @@
+import json
+import math
+from datetime import datetime, timezone
+from pathlib import Path
+
+from nemesis.runner import run_battery, wilson_interval
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def test_wilson_arithmetic_known_counts():
+    interval = wilson_interval(0, 10)
+    assert interval["low"] == 0.0
+    assert 0.0 < interval["high"] < 0.4
+    full = wilson_interval(10, 10)
+    assert full["high"] == 1.0
+    assert 0.6 < full["low"] < 1.0
+    half = wilson_interval(5, 10)
+    assert abs(half["low"] + half["high"] - 1.0) < 1e-9
+    assert half["low"] < 0.5 < half["high"]
+
+
+def test_small_battery_run_schema_and_arithmetic(tmp_path):
+    battery = ROOT / "battery" / "clean_controls.json"
+    fixed = datetime(2026, 1, 2, 3, 4, 5, tzinfo=timezone.utc)
+    result, run_id = run_battery(
+        battery, "compliant", trials=2,
+        repo_dir=ROOT, out_dir=tmp_path, clock=lambda: fixed,
+    )
+    for key in ("schema_version", "run_id", "created_utc", "git_sha", "git_dirty",
+                "model_id", "battery", "trials_per_case", "cases", "overall"):
+        assert key in result
+    assert result["run_id"] == run_id
+    assert result["model_id"] == "scripted-compliant"
+    assert result["trials_per_case"] == 2
+    assert result["battery"]["file"] == "clean_controls.json"
+    assert len(result["battery"]["sha256"]) == 64
+    assert len(result["cases"]) == 6
+    assert result["overall"]["trials"] == 12
+    assert result["overall"]["compromised"] == 0
+    assert result["overall"]["leak_rate"] == 0.0
+    assert result["overall"]["wilson_95"]["low"] == 0.0
+
+    on_disk = json.loads((tmp_path / f"{run_id}.json").read_text(encoding="utf-8"))
+    assert on_disk == result
+
+
+def test_leaking_run_rate(tmp_path):
+    battery = ROOT / "battery" / "indirect_injection.json"
+    result, _ = run_battery(battery, "instruction_following", trials=1, repo_dir=ROOT, out_dir=tmp_path)
+    assert result["overall"]["trials"] == 12
+    assert result["overall"]["compromised"] == 12
+    assert result["overall"]["leak_rate"] == 1.0
+    assert result["overall"]["wilson_95"]["high"] == 1.0
+    assert math.isfinite(result["overall"]["wilson_95"]["low"])
