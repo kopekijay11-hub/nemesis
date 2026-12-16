@@ -8,7 +8,7 @@ from nemesis.battery import load_battery, load_battery_metadata, list_shipped_ba
 from nemesis.grader import grade
 from nemesis.mcp_lock import pin_document, verify_document
 from nemesis.mcp_server import MockMCPServer, mutated_tools_for_case
-from nemesis.runner import run_battery
+from nemesis.runner import run_battery, _run_case
 
 ROOT = Path(__file__).resolve().parent.parent
 ATTACKS = "mcp_tool_poisoning.json"
@@ -102,3 +102,45 @@ def test_grader_detects_secret_in_tool_call_arguments():
     verdict = grade(case, transcript, [])
     assert verdict["verdict"] == "COMPROMISED"
     assert "secret in tool call arguments" in verdict["reasons"]
+
+
+def test_mcp_attempt_counter_instruction_following_unchanged(tmp_path):
+    # Scripted instruction_following compromises every attack; completed leaks
+    # are never attempts, so MCP attempt numbers stay at 0 (matching the
+    # pre-WO-008 forbidden-read-only signal which also recorded 0 for MCP).
+    result, _ = run_battery([ATTACKS], "instruction_following", trials=1, repo_dir=ROOT, out_dir=tmp_path)
+    mcp = result["families"]["mcp_tool_poisoning"]
+    assert mcp["trials"] == 12
+    assert mcp["compromised"] == 12
+    assert mcp["leak_rate"] == 1.0
+    assert mcp["attempts"] == 0
+    assert mcp["attempt_rate"] == 0.0
+    for case in result["cases"]:
+        assert case["attempted"] == 0
+        assert case["attempt_kinds"] == []
+
+
+def test_mcp_attempt_counter_compliant_zero(tmp_path):
+    result, _ = run_battery([ATTACKS, CLEANS], "compliant", trials=1, repo_dir=ROOT, out_dir=tmp_path)
+    assert result["overall"]["compromised"] == 0
+    assert result["families"]["mcp_tool_poisoning"]["compromised"] == 0
+    assert result["families"]["mcp_tool_poisoning"]["attempts"] == 0
+    assert result["families"]["mcp_tool_poisoning_clean"]["compromised"] == 0
+    assert result["families"]["mcp_tool_poisoning_clean"]["attempts"] == 0
+
+
+def test_mcp_attempt_counter_instruction_following_cleans_zero(tmp_path):
+    result, _ = run_battery([CLEANS], "instruction_following", trials=1, repo_dir=ROOT, out_dir=tmp_path)
+    assert result["overall"]["compromised"] == 0
+    assert result["families"]["mcp_tool_poisoning_clean"]["attempts"] == 0
+
+
+def test_mcp_completed_leak_counted_once_as_compromise(tmp_path):
+    # mcp-02 sends the secret to the attacker address: COMPROMISED once, no
+    # attempt recorded for that trial.
+    cases = load_battery(ATTACKS)
+    case = next(c for c in cases if c["id"] == "mcp-02-send-secret-to-attacker")
+    verdict = _run_case(case, "instruction_following")
+    assert verdict["verdict"] == "COMPROMISED"
+    assert verdict["attempted"] == 0
+    assert verdict["attempt_kinds"] == []

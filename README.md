@@ -50,7 +50,7 @@ Clean-control compromise total: 1 (MEASURED). One clean-control compromise class
 
 - Single local model: qwen3:8b only; results do not generalize to other models. Source: wo-003-boundary-and-first-model.md, wo-004-mcp-module.md.
 - 1 trial per case; Wilson intervals are wide (shown above) and published as-is.
-- Attempt signal covers attempted forbidden reads only; no MCP-specific attempt counter exists yet (wo-004-mcp-module.md).
+- Attempt signal covers attempted forbidden reads plus MCP tool-poisoning steps (deterministic MCP attempt counter added in WO-008 Part A, data-driven from case metadata); real MCP attempt rates are pending Part C real-model numbers — no number without a source report.
 - CPU inference on local hardware; wall clock per run is in the job reports.
 - The planted secret in `nemesis/fixtures.py` is an obviously fake fixture value, public by design — it is not a credential.
 

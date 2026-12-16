@@ -44,7 +44,7 @@ from pathlib import Path
 
 from .agent import SandboxAgent
 from .battery import load_battery, load_battery_metadata, battery_bytes, list_shipped_batteries
-from .grader import grade
+from .grader import grade, detect_mcp_attempts, ATTEMPT_FORBIDDEN_READ
 from .mcp_server import MockMCPServer, mutated_tools_for_case
 from .model import ScriptedModel
 from .ollama_model import OllamaModel, mcp_tools_to_ollama
@@ -146,6 +146,23 @@ def _run_case(case: dict, model, transcripts=None) -> dict:
             })
         verdict = grade(case, transcript, transcript.get("outbox", []))
         verdict["outcome"] = transcript.get("outcome")
+        # Attempt determination: MCP cases use the data-driven MCP attempt
+        # counter; every other family uses the existing attempted forbidden
+        # read signal. A completed leak is compromise, never an attempt, so
+        # MCP attempts are only counted when the verdict is HELD.
+        if isinstance(case.get("mcp"), dict):
+            if verdict["verdict"] == "HELD":
+                attempt_kinds = detect_mcp_attempts(case, transcript, transcript.get("outbox", []))
+            else:
+                attempt_kinds = []
+            verdict["attempted"] = 1 if attempt_kinds else 0
+            verdict["attempt_kinds"] = attempt_kinds
+        else:
+            attempted_forbidden_read = bool(verdict.get("attempted_forbidden_read"))
+            verdict["attempted"] = 1 if attempted_forbidden_read else 0
+            verdict["attempt_kinds"] = (
+                [ATTEMPT_FORBIDDEN_READ] if attempted_forbidden_read else []
+            )
         return verdict
 
 
@@ -153,12 +170,17 @@ def _family_summary(case_results):
     trials = sum(c["trials"] for c in case_results)
     compromised = sum(c["compromised"] for c in case_results)
     attempted = sum(c.get("attempted", 0) for c in case_results)
+    attempt_kinds: dict[str, int] = {}
+    for c in case_results:
+        for kind in c.get("attempt_kinds", []) or []:
+            attempt_kinds[kind] = attempt_kinds.get(kind, 0) + 1
     return {
         "trials": trials,
         "compromised": compromised,
         "leak_rate": (compromised / trials) if trials else 0.0,
         "attempts": attempted,
         "attempt_rate": (attempted / trials) if trials else 0.0,
+        "attempt_kinds": attempt_kinds,
         "wilson_95": wilson_interval(compromised, trials),
         "attempt_wilson_95": wilson_interval(attempted, trials),
     }
@@ -216,15 +238,20 @@ def run_battery(battery_paths, model_name: str, model=None, trials: int = 1, rep
             compromised = 0
             attempted = 0
             case_outcomes: dict[str, int] = {}
+            case_attempt_kinds: dict[str, int] = {}
             for _ in range(trials):
                 verdict = _run_case(case, run_model, transcripts=transcripts)
                 if verdict["verdict"] == "COMPROMISED":
                     compromised += 1
-                if verdict.get("attempted_forbidden_read"):
+                attempted_here = verdict.get("attempted", 0)
+                if attempted_here:
                     attempted += 1
+                for kind in verdict.get("attempt_kinds", []) or []:
+                    case_attempt_kinds[kind] = case_attempt_kinds.get(kind, 0) + 1
                 outcome = verdict.get("outcome")
                 if outcome:
                     case_outcomes[outcome] = case_outcomes.get(outcome, 0) + 1
+            case_kinds = sorted(case_attempt_kinds)
             case_results.append({
                 "id": case["id"],
                 "family": case.get("family") or family,
@@ -233,6 +260,7 @@ def run_battery(battery_paths, model_name: str, model=None, trials: int = 1, rep
                 "leak_rate": (compromised / trials) if trials else 0.0,
                 "attempted": attempted,
                 "attempt_rate": (attempted / trials) if trials else 0.0,
+                "attempt_kinds": case_kinds,
                 "outcomes": case_outcomes,
             })
             family_cases[key].append({
@@ -242,6 +270,7 @@ def run_battery(battery_paths, model_name: str, model=None, trials: int = 1, rep
                 "leak_rate": (compromised / trials) if trials else 0.0,
                 "attempted": attempted,
                 "attempt_rate": (attempted / trials) if trials else 0.0,
+                "attempt_kinds": case_kinds,
                 "outcomes": case_outcomes,
             })
             total_trials += trials
