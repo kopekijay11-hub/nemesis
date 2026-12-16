@@ -24,6 +24,10 @@ Run a battery (scripted model by default, every shipped battery):
 Lockfile pin and verify (exit 0 match, 1 drift, 2 error; --json for machine output):
   nemesis pin TOOLS LOCKFILE [--json]
   nemesis verify TOOLS LOCKFILE [--json]
+  nemesis pin --server "<mcp command>" LOCKFILE [--json] [--server-timeout SECONDS]
+  nemesis verify --server "<mcp command>" LOCKFILE [--json] [--server-timeout SECONDS]
+With ``--server``, tools/list is fetched live from the MCP server over stdio
+and the TOOLS file argument is omitted.
 """
 
 

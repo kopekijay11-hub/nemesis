@@ -1,8 +1,11 @@
 """Deterministic MCP tool-definition lockfile: pin and verify.
 
-Input is a ``tools/list`` JSON document (a file path argument; no live
-server connection). Accepted shapes: ``{"tools": [...]}``, a bare list of
-tool objects, or ``{"result": {"tools": [...]}}``.
+Input is a ``tools/list`` JSON document, either read from a file or fetched
+live from an MCP server over stdio (newline-delimited JSON-RPC:
+``initialize`` handshake with protocol-version negotiation,
+``notifications/initialized``, then ``tools/list``). Accepted document
+shapes: ``{"tools": [...]}``, a bare list of tool objects, or
+``{"result": {"tools": [...]}}``.
 
 Each tool definition is canonicalized to the fields that define what a
 client puts in context: ``name``, ``description``, ``inputSchema``
@@ -20,9 +23,11 @@ poison lives in a nested parameter description, while a structural schema
 change (added parameter, changed type, ...) changes ``schema_hash``.
 
 CLI:
-  python -m nemesis.mcp_lock pin <tools.json> <lockfile>
-  python -m nemesis.mcp_lock verify <tools.json> <lockfile> [--json]
-Verify exits 0 on match and 1 on any drift (2 on usage/IO errors).
+  python -m nemesis.mcp_lock pin [--server CMD] [--server-timeout SECONDS] TOOLS? LOCKFILE [--json]
+  python -m nemesis.mcp_lock verify [--server CMD] [--server-timeout SECONDS] TOOLS? LOCKFILE [--json]
+With ``--server CMD`` the tools list is fetched live from the MCP server
+command spoken over stdio and the TOOLS file argument is omitted.
+Verify exits 0 on match and 1 on any drift (2 on usage/IO/transport errors).
 """
 
 from __future__ import annotations
@@ -32,6 +37,8 @@ import hashlib
 import json
 import sys
 from pathlib import Path
+
+from .mcp_stdio import DEFAULT_SERVER_TIMEOUT, StdioMCPError, fetch_tools_via_stdio
 
 SCHEMA_VERSION = 1
 
@@ -228,30 +235,56 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="nemesis.mcp_lock", description="MCP tool-definition lockfile pin/verify")
     sub = parser.add_subparsers(dest="command", required=True)
     pin_parser = sub.add_parser("pin", help="pin a tools/list JSON document into a lockfile")
-    pin_parser.add_argument("tools")
-    pin_parser.add_argument("lockfile")
+    pin_parser.add_argument("tools", nargs="?", default=None)
+    pin_parser.add_argument("lockfile", nargs="?", default=None)
+    pin_parser.add_argument("--server", metavar="CMD", default=None, help="spawn this MCP server command and fetch tools/list over stdio instead of reading a tools JSON file")
+    pin_parser.add_argument("--server-timeout", type=float, default=DEFAULT_SERVER_TIMEOUT, metavar="SECONDS", help="per-request timeout for the stdio server handshake/tools/list (default: %(default)s)")
     pin_parser.add_argument("--json", action="store_true", help="emit machine-readable JSON")
     verify_parser = sub.add_parser("verify", help="verify a tools/list JSON document against a lockfile")
-    verify_parser.add_argument("tools")
-    verify_parser.add_argument("lockfile")
+    verify_parser.add_argument("tools", nargs="?", default=None)
+    verify_parser.add_argument("lockfile", nargs="?", default=None)
+    verify_parser.add_argument("--server", metavar="CMD", default=None, help="spawn this MCP server command and fetch tools/list over stdio instead of reading a tools JSON file")
+    verify_parser.add_argument("--server-timeout", type=float, default=DEFAULT_SERVER_TIMEOUT, metavar="SECONDS", help="per-request timeout for the stdio server handshake/tools/list (default: %(default)s)")
     verify_parser.add_argument("--json", action="store_true", help="emit machine-readable JSON")
     args = parser.parse_args(argv)
+    if args.server and args.lockfile is None and args.tools is not None:
+        args.lockfile = args.tools
+        args.tools = None
     try:
+        if args.server:
+            if args.tools is not None:
+                print("error: --server cannot be combined with a TOOLS file argument", file=sys.stderr)
+                return 2
+            if args.lockfile is None:
+                print("error: --server requires a LOCKFILE argument", file=sys.stderr)
+                return 2
+            try:
+                document = {"tools": fetch_tools_via_stdio(args.server, args.server_timeout)}
+            except StdioMCPError as exc:
+                print(f"error: {exc}", file=sys.stderr)
+                return 2
+        else:
+            if args.tools is None or args.lockfile is None:
+                print("error: TOOLS and LOCKFILE arguments required (or use --server CMD LOCKFILE for live server verification)", file=sys.stderr)
+                return 2
+            document = json.loads(Path(args.tools).read_text(encoding="utf-8"))
         if args.command == "pin":
-            lockfile = pin_file(args.tools, args.lockfile)
+            lockfile = pin_document(document)
+            Path(args.lockfile).write_text(json.dumps(lockfile, indent=2, sort_keys=True) + "\n", encoding="utf-8")
             if args.json:
                 print(json.dumps(lockfile, indent=2, sort_keys=True))
             else:
                 print(f"pinned {len(lockfile['tools'])} tool(s) -> {args.lockfile}")
                 print(f"manifest_hash: {lockfile['manifest_hash']}")
             return 0
-        report = verify_file(args.tools, args.lockfile)
+        lockfile = json.loads(Path(args.lockfile).read_text(encoding="utf-8"))
+        report = verify_document(document, lockfile)
         if args.json:
             print(json.dumps(report, indent=2, sort_keys=True))
         else:
             print("\n".join(_format_human(report, args.lockfile)))
         return 0 if report["status"] == "match" else 1
-    except (OSError, ValueError, json.JSONDecodeError) as exc:
+    except (OSError, ValueError, json.JSONDecodeError, StdioMCPError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
 
