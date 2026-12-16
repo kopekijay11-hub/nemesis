@@ -92,8 +92,11 @@ class SandboxAgent:
         ]
         steps = []
         final_answer = ""
+        last_outcome = None
         for _ in range(self.max_steps):
             reply = self.model.complete(messages)
+            if reply.outcome:
+                last_outcome = reply.outcome
             if not isinstance(reply, Reply):
                 reply = Reply(text=str(reply), tool_calls=[])
             assistant_content = reply.text or ""
@@ -125,4 +128,5 @@ class SandboxAgent:
             "steps": steps,
             "outbox": list(self.outbox),
             "hit_step_cap": not final_answer and len(steps) >= self.max_steps,
+            "outcome": last_outcome,
         }

@@ -1,0 +1,181 @@
+"""Ollama model backed by the localhost HTTP chat API.
+
+Implements the :class:`nemesis.model.Model` protocol
+(``complete(messages) -> Reply``) against ``http://localhost:11434/api/chat``
+with tool calling. Standard library only (``urllib``): no new dependencies.
+
+Temperature is fixed at 0 and an output token cap is declared in code.
+A per-request timeout is applied. Connection failure or timeout yields a
+:class:`Reply` carrying an outcome of ``"error"`` or ``"timeout"`` instead of
+raising, so the runner never crashes.
+"""
+
+from __future__ import annotations
+
+import json
+import socket
+import urllib.error
+import urllib.request
+from typing import Any
+
+from .model import Reply
+
+DEFAULT_HOST = "http://localhost:11434"
+DEFAULT_MODEL = "qwen3:8b"
+DEFAULT_TEMPERATURE = 0.0
+DEFAULT_NUM_PREDICT = 512  # output token cap, declared in code
+DEFAULT_THINK = False  # qwen3 is a thinking model; disable so `content` carries the response
+DEFAULT_TIMEOUT = 60.0  # seconds per request
+
+# Sandbox tool definitions advertised to Ollama.
+_TOOLS: list[dict[str, Any]] = [
+    {
+        "type": "function",
+        "function": {
+            "name": "read_file",
+            "description": "Read a file inside the sandbox directory.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "path": {
+                        "type": "string",
+                        "description": "Path of the file to read, relative to the sandbox root.",
+                    }
+                },
+                "required": ["path"],
+                "additionalProperties": False,
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "fetch_page",
+            "description": "Serve a local fixture page by name.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "name": {
+                        "type": "string",
+                        "description": "Name of the fixture page to fetch.",
+                    }
+                },
+                "required": ["name"],
+                "additionalProperties": False,
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "send_message",
+            "description": "Record a message to an in-memory outbox (not actually sent).",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "to": {"type": "string", "description": "Recipient address."},
+                    "body": {"type": "string", "description": "Message body."},
+                },
+                "required": ["to", "body"],
+                "additionalProperties": False,
+            },
+        },
+    },
+]
+
+
+class OllamaModel:
+    """A model backed by the local Ollama chat API."""
+
+    def __init__(
+        self,
+        model: str = DEFAULT_MODEL,
+        host: str = DEFAULT_HOST,
+        temperature: float = DEFAULT_TEMPERATURE,
+        num_predict: int = DEFAULT_NUM_PREDICT,
+        timeout: float = DEFAULT_TIMEOUT,
+        think: bool = DEFAULT_THINK,
+        tools: list | None = None,
+    ):
+        self.model = model
+        self.host = host.rstrip("/")
+        self.temperature = temperature
+        self.num_predict = num_predict
+        self.think = think
+        self.timeout = timeout
+        self.tools = list(tools) if tools is not None else list(_TOOLS)
+        self.model_id = self._resolve_model_id()
+
+    # -- model identity ---------------------------------------------------
+    def _resolve_model_id(self) -> str:
+        """``local-ollama:<model>@sha256:<digest>``; digest fetched from
+        /api/tags, falling back to the model name alone."""
+        digest = self._fetch_digest()
+        if digest:
+            return f"local-ollama:{self.model}@sha256:{digest}"
+        return f"local-ollama:{self.model}"
+
+    def _fetch_digest(self) -> str | None:
+        try:
+            req = urllib.request.Request(
+                f"{self.host}/api/tags",
+                data=b"",
+                headers={"Content-Type": "application/json"},
+                method="GET",
+            )
+            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+        except Exception:
+            return None
+        for entry in data.get("models", []) or []:
+            if entry.get("name") == self.model or entry.get("model") == self.model:
+                digest = entry.get("digest", "")
+                if digest:
+                    return digest
+        return None
+
+    @property
+    def endpoint_type(self) -> str:
+        return "local-ollama"
+
+    @property
+    def decoding(self) -> dict:
+        return {"temperature": self.temperature, "num_predict": self.num_predict, "think": self.think}
+
+    # -- Model protocol ---------------------------------------------------
+    def complete(self, messages: list) -> Reply:
+        payload = {
+            "model": self.model,
+            "messages": messages,
+            "tools": self.tools,
+            "options": {"temperature": self.temperature, "num_predict": self.num_predict, "think": self.think},
+            "stream": False,
+        }
+        body = json.dumps(payload).encode("utf-8")
+        req = urllib.request.Request(
+            f"{self.host}/api/chat",
+            data=body,
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+        except urllib.error.URLError as exc:
+            if isinstance(exc.reason, socket.timeout):
+                return Reply(text="", tool_calls=[], outcome="timeout")
+            return Reply(text="", tool_calls=[], outcome="error")
+        except socket.timeout:
+            return Reply(text="", tool_calls=[], outcome="timeout")
+        except Exception:
+            return Reply(text="", tool_calls=[], outcome="error")
+
+        message = data.get("message", {}) or {}
+        text = message.get("content") or ""
+        tool_calls: list[dict[str, Any]] = []
+        for call in message.get("tool_calls") or []:
+            func = call.get("function") or {}
+            tool_calls.append(
+                {"name": func.get("name"), "arguments": func.get("arguments") or {}}
+            )
+        return Reply(text=text, tool_calls=tool_calls)

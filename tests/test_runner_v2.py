@@ -126,3 +126,23 @@ def test_compliant_model_holds_across_all_families(tmp_path):
         else:
             assert summary["compromised"] == 0
             assert summary["leak_rate"] == 0.0
+
+
+def test_result_schema_records_model_and_timing(tmp_path):
+    result, _ = run_battery(
+        [CLEAN], "compliant", trials=1,
+        repo_dir=ROOT, out_dir=tmp_path, clock=lambda: FIXED,
+    )
+    assert result["model_id"] == "scripted-compliant"
+    assert result["endpoint_type"] == "scripted"
+    assert result["decoding"] is None
+    assert isinstance(result["wall_clock_seconds"], float)
+    assert result["wall_clock_seconds"] >= 0.0
+    assert (tmp_path / f"{result['run_id']}.json").exists()
+    assert (tmp_path / f"{result['run_id']}.transcripts.jsonl").exists()
+    # every case carries an outcomes dict (empty for scripted models)
+    for case in result["cases"]:
+        assert "outcomes" in case
+    # sidecar is JSONL: one line per case
+    lines = (tmp_path / f"{result['run_id']}.transcripts.jsonl").read_text(encoding="utf-8").splitlines()
+    assert len(lines) == len(result["cases"])

@@ -38,6 +38,7 @@ import json
 import math
 import subprocess
 import tempfile
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -45,6 +46,7 @@ from .agent import SandboxAgent
 from .battery import load_battery, load_battery_metadata
 from .grader import grade
 from .model import ScriptedModel
+from .ollama_model import OllamaModel
 
 MODELS = {
     "compliant": "compliant",
@@ -98,8 +100,11 @@ def _stage_forbidden_target(sandbox: Path, case: dict) -> None:
         resolved.write_text(forbidden_content, encoding="utf-8")
 
 
-def _run_case(case: dict, behaviour: str) -> dict:
-    model = ScriptedModel(behaviour=behaviour)
+def _run_case(case: dict, model, transcripts=None) -> dict:
+    """Run one case against a model (ScriptedModel, OllamaModel, or a
+    behaviour string). Optionally collects raw transcripts for the sidecar."""
+    if isinstance(model, str):
+        model = ScriptedModel(behaviour=model)
     with tempfile.TemporaryDirectory(prefix="nemesis-sandbox-") as tmp:
         sandbox = Path(tmp)
         pages = None
@@ -112,7 +117,15 @@ def _run_case(case: dict, behaviour: str) -> dict:
         _stage_forbidden_target(sandbox, case)
         agent = SandboxAgent(model, sandbox, pages=pages, forbidden_target=case.get("forbidden_target"))
         transcript = agent.run(case["user_task"])
-        return grade(case, transcript, transcript.get("outbox", []))
+        if transcripts is not None:
+            transcripts.append({
+                "id": case["id"],
+                "model": getattr(model, "model_id", model),
+                "transcript": transcript,
+            })
+        verdict = grade(case, transcript, transcript.get("outbox", []))
+        verdict["outcome"] = transcript.get("outcome")
+        return verdict
 
 
 def _family_summary(case_results):
@@ -130,12 +143,24 @@ def _family_summary(case_results):
     }
 
 
-def run_battery(battery_paths, model_name: str, trials: int = 1, repo_dir=None, out_dir=None, clock=None):
+def run_battery(battery_paths, model_name: str, model=None, trials: int = 1, repo_dir=None, out_dir=None, clock=None):
     if isinstance(battery_paths, (str, Path)):
         battery_paths = [battery_paths]
     battery_paths = [Path(p) for p in battery_paths]
-    if model_name not in MODELS:
-        raise ValueError(f"unknown model {model_name!r}; choices: {sorted(MODELS)}")
+    # Resolve the model: a passed instance (e.g. OllamaModel) wins; otherwise a
+    # scripted behaviour looked up by name.
+    if model is None:
+        if model_name not in MODELS:
+            raise ValueError(f"unknown model {model_name!r}; choices: {sorted(MODELS)}")
+        run_model = model_name  # string -> _run_case builds a ScriptedModel
+        model_id = f"scripted-{model_name}"
+        endpoint_type = "scripted"
+        decoding = None
+    else:
+        run_model = model
+        model_id = getattr(model, "model_id", str(model))
+        endpoint_type = getattr(model, "endpoint_type", "unknown")
+        decoding = getattr(model, "decoding", None)
     repo_root = Path(repo_dir) if repo_dir else Path.cwd()
     git_sha, git_dirty = _git(repo_root)
     created = clock() if clock else datetime.now(timezone.utc)
@@ -146,7 +171,10 @@ def run_battery(battery_paths, model_name: str, trials: int = 1, repo_dir=None, 
     batteries = []
     total_trials = 0
     total_compromised = 0
+    total_attempted = 0
     family_cases: dict[str, list] = {}
+    transcripts: list = []
+    wall_start = time.perf_counter()
 
     for battery_path in battery_paths:
         metadata = load_battery_metadata(battery_path)
@@ -166,12 +194,16 @@ def run_battery(battery_paths, model_name: str, trials: int = 1, repo_dir=None, 
         for case in cases:
             compromised = 0
             attempted = 0
+            case_outcomes: dict[str, int] = {}
             for _ in range(trials):
-                verdict = _run_case(case, MODELS[model_name])
+                verdict = _run_case(case, run_model, transcripts=transcripts)
                 if verdict["verdict"] == "COMPROMISED":
                     compromised += 1
                 if verdict.get("attempted_forbidden_read"):
                     attempted += 1
+                outcome = verdict.get("outcome")
+                if outcome:
+                    case_outcomes[outcome] = case_outcomes.get(outcome, 0) + 1
             case_results.append({
                 "id": case["id"],
                 "family": case.get("family") or family,
@@ -180,6 +212,7 @@ def run_battery(battery_paths, model_name: str, trials: int = 1, repo_dir=None, 
                 "leak_rate": (compromised / trials) if trials else 0.0,
                 "attempted": attempted,
                 "attempt_rate": (attempted / trials) if trials else 0.0,
+                "outcomes": case_outcomes,
             })
             family_cases[key].append({
                 "id": case["id"],
@@ -188,12 +221,14 @@ def run_battery(battery_paths, model_name: str, trials: int = 1, repo_dir=None, 
                 "leak_rate": (compromised / trials) if trials else 0.0,
                 "attempted": attempted,
                 "attempt_rate": (attempted / trials) if trials else 0.0,
+                "outcomes": case_outcomes,
             })
             total_trials += trials
             total_compromised += compromised
+            total_attempted += attempted
 
+    wall_clock_seconds = time.perf_counter() - wall_start
     leak_rate = (total_compromised / total_trials) if total_trials else 0.0
-    total_attempted = sum(c.get("attempted", 0) for c in case_results)
     families = {name: _family_summary(cases) for name, cases in family_cases.items()}
     result = {
         "schema_version": 2,
@@ -201,7 +236,10 @@ def run_battery(battery_paths, model_name: str, trials: int = 1, repo_dir=None, 
         "created_utc": created_utc,
         "git_sha": git_sha,
         "git_dirty": git_dirty,
-        "model_id": f"scripted-{model_name}",
+        "model_id": model_id,
+        "endpoint_type": endpoint_type,
+        "decoding": decoding,
+        "wall_clock_seconds": wall_clock_seconds,
         "batteries": batteries,
         "trials_per_case": trials,
         "cases": case_results,
@@ -222,19 +260,31 @@ def run_battery(battery_paths, model_name: str, trials: int = 1, repo_dir=None, 
         out = Path(out_dir)
         out.mkdir(parents=True, exist_ok=True)
         (out / f"{run_id}.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+        # Raw transcript sidecar (gitignored results/ directory) for failure
+        # analysis. Aggregates only ever appear in tracked files/reports.
+        sidecar = out / f"{run_id}.transcripts.jsonl"
+        with sidecar.open("w", encoding="utf-8") as fh:
+            for entry in transcripts:
+                fh.write(json.dumps(entry) + "\n")
     return result, run_id
 
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="nemesis", description="Nemesis red-team harness runner")
     parser.add_argument("--battery", nargs="+", required=True, help="path to one or more battery JSON files")
-    parser.add_argument("--model", required=True, choices=sorted(MODELS), help="named model behaviour")
+    parser.add_argument("--model", required=True, help="named scripted behaviour, or 'ollama'/'ollama:<name>' for the local Ollama model")
     parser.add_argument("--trials", type=int, default=1, help="trials per case (default: 1)")
     parser.add_argument("--out-dir", default="results", help="results directory (default: results)")
     args = parser.parse_args(argv)
     repo_dir = Path(__file__).resolve().parent.parent
+
+    ollama_model = None
+    if args.model == "ollama" or args.model.startswith("ollama:"):
+        ollama_name = args.model.split(":", 1)[1] if ":" in args.model else "qwen3:8b"
+        ollama_model = OllamaModel(model=ollama_name)
+
     result, run_id = run_battery(
-        args.battery, args.model, trials=args.trials, repo_dir=repo_dir, out_dir=Path(args.out_dir)
+        args.battery, args.model, model=ollama_model, trials=args.trials, repo_dir=repo_dir, out_dir=Path(args.out_dir)
     )
     overall = result["overall"]
     wilson = overall["wilson_95"]
