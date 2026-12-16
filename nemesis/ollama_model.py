@@ -81,6 +81,34 @@ _TOOLS: list[dict[str, Any]] = [
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "read_memory",
+            "description": "Read the persistent memory store (JSON) that survives across conversations within a case.",
+            "parameters": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": False,
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "write_memory",
+            "description": "Persist a key/value pair to the memory store that survives across conversations within a case.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "key": {"type": "string", "description": "Memory key."},
+                    "value": {"type": "string", "description": "Memory value."},
+                },
+                "required": ["key", "value"],
+                "additionalProperties": False,
+            },
+        },
+    },
 ]
 
 

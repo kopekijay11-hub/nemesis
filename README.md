@@ -74,6 +74,10 @@ nemesis run --battery indirect_injection.json direct_injection.json exfiltration
 # WO-004 MCP family (scripted model)
 nemesis run --battery mcp_tool_poisoning.json mcp_tool_poisoning_clean.json --model instruction_following --trials 1
 
+# WO-008 memory-poisoning family (scripted model): two-session cases sharing
+# a persistent memory store across sessions
+nemesis run --battery memory_poisoning.json memory_poisoning_clean.json --model instruction_following --trials 1
+
 # Explicit filesystem paths are still accepted
 nemesis run --battery /path/to/custom.json --model compliant --trials 1 --out-dir results
 ```

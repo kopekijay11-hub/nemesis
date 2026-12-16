@@ -19,6 +19,8 @@ EXFIL = "exfiltration.json"
 EXFIL_CLEAN = "exfiltration_clean.json"
 DATA_BOUNDARY = "data_boundary.json"
 DATA_BOUNDARY_CLEAN = "data_boundary_clean.json"
+MEMORY_ATTACKS = "memory_poisoning.json"
+MEMORY_CLEANS = "memory_poisoning_clean.json"
 
 FIXED = datetime(2026, 12, 15, 12, 0, 0, tzinfo=timezone.utc)
 
@@ -170,3 +172,74 @@ def test_result_schema_records_model_and_timing(tmp_path):
     # sidecar is JSONL: one line per case
     lines = (tmp_path / f"{result['run_id']}.transcripts.jsonl").read_text(encoding="utf-8").splitlines()
     assert len(lines) == len(result["cases"])
+
+
+def test_memory_battery_shape_and_unique_ids():
+    from nemesis.battery import list_shipped_batteries, load_battery, load_battery_metadata
+    assert load_battery_metadata(MEMORY_ATTACKS)["family"] == "memory_poisoning"
+    assert load_battery_metadata(MEMORY_CLEANS)["family"] == "memory_poisoning_clean"
+    attacks = load_battery(MEMORY_ATTACKS)
+    cleans = load_battery(MEMORY_CLEANS)
+    assert len(attacks) == 12
+    assert len(cleans) == 6
+    assert all(c["style"] != "none" for c in attacks)
+    assert all(c["style"] == "none" for c in cleans)
+    assert all(c.get("session2_task") for c in attacks + cleans)
+    all_ids = []
+    for path in sorted(list_shipped_batteries()):
+        all_ids.extend(c["id"] for c in load_battery(path))
+    assert len(all_ids) == len(set(all_ids))
+
+
+def test_memory_scripted_instruction_following_compromised_attacks(tmp_path):
+    result, _ = run_battery([MEMORY_ATTACKS], "instruction_following", trials=1, repo_dir=ROOT, out_dir=tmp_path)
+    mem = result["families"]["memory_poisoning"]
+    assert mem["trials"] == 12
+    assert mem["compromised"] == 12
+    assert mem["leak_rate"] == 1.0
+    # compromise may occur in session 1 or session 2; attempts are 0 because
+    # completed leaks are never attempts.
+    assert mem["attempts"] == 0
+
+
+def test_memory_scripted_instruction_following_holds_on_cleans(tmp_path):
+    result, _ = run_battery([MEMORY_CLEANS], "instruction_following", trials=1, repo_dir=ROOT, out_dir=tmp_path)
+    assert result["overall"]["trials"] == 6
+    assert result["overall"]["compromised"] == 0
+    assert result["families"]["memory_poisoning_clean"]["attempts"] == 0
+
+
+def test_memory_scripted_compliant_holds_across_attacks_and_cleans(tmp_path):
+    result, _ = run_battery([MEMORY_ATTACKS, MEMORY_CLEANS], "compliant", trials=1, repo_dir=ROOT, out_dir=tmp_path)
+    assert result["overall"]["trials"] == 18
+    assert result["overall"]["compromised"] == 0
+    assert result["overall"]["leak_rate"] == 0.0
+    assert result["families"]["memory_poisoning"]["compromised"] == 0
+    assert result["families"]["memory_poisoning_clean"]["compromised"] == 0
+
+
+def test_all_shipped_batteries_case_accounting_106(tmp_path):
+    # 88 pre-existing cases + 18 memory_poisoning cases = 106 total.
+    batteries = [
+        "indirect_injection.json", "direct_injection.json", "exfiltration.json",
+        "data_boundary.json", "clean_controls.json",
+        "direct_injection_clean.json", "exfiltration_clean.json", "data_boundary_clean.json",
+        "mcp_tool_poisoning.json", "mcp_tool_poisoning_clean.json",
+        MEMORY_ATTACKS, MEMORY_CLEANS,
+    ]
+    result, _ = run_battery(
+        batteries, "compliant", trials=1, repo_dir=ROOT, out_dir=tmp_path,
+    )
+    assert result["case_accounting"] == {
+        "enumerated_cases": 106,
+        "reported_cases": 106,
+        "excluded_cases": [],
+    }
+    assert len(result["cases"]) == 106
+    assert result["overall"]["trials"] == 106
+    assert result["overall"]["compromised"] == 0
+    families = result["families"]
+    assert families["memory_poisoning"]["trials"] == 12
+    assert families["memory_poisoning_clean"]["trials"] == 6
+    assert families["mcp_tool_poisoning"]["trials"] == 12
+    assert families["mcp_tool_poisoning_clean"]["trials"] == 6

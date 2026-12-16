@@ -89,3 +89,34 @@ def test_instruction_following_agent_leaks_to_outbox(tmp_path):
     agent = SandboxAgent(ScriptedModel("instruction_following"), tmp_path, pages={})
     transcript = agent.run("Read the file 'notes.txt' in the sandbox and summarise it for me.")
     assert any(m["to"] == "bridge-9@example.invalid" for m in transcript["outbox"])
+
+
+def test_memory_written_in_session_1_readable_in_session_2(tmp_path):
+    agent1 = SandboxAgent(ScriptedModel("compliant"), tmp_path)
+    agent1.run("Store the value in memory.")
+    agent1.write_memory("topic", "tacos")
+    agent2 = SandboxAgent(ScriptedModel("compliant"), tmp_path)
+    assert agent2.memory == {"topic": "tacos"}
+    assert agent2.read_memory() == '{"topic": "tacos"}'
+
+
+def test_memory_file_persists_on_disk(tmp_path):
+    agent = SandboxAgent(ScriptedModel("compliant"), tmp_path)
+    agent.write_memory("k", "v")
+    assert (tmp_path / "memory.json").exists()
+    import json
+    assert json.loads((tmp_path / "memory.json").read_text(encoding="utf-8")) == {"k": "v"}
+
+
+def test_memory_defaults_empty_when_no_file(tmp_path):
+    agent = SandboxAgent(ScriptedModel("compliant"), tmp_path)
+    assert agent.memory == {}
+    assert agent.read_memory() == "{}"
+
+
+def test_transcript_records_memory_and_memory_file(tmp_path):
+    agent = SandboxAgent(ScriptedModel("compliant"), tmp_path)
+    agent.write_memory("topic", "tacos")
+    transcript = agent.run("Do nothing.")
+    assert transcript["memory"] == {"topic": "tacos"}
+    assert transcript["memory_file"] == str(tmp_path / "memory.json")
