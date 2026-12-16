@@ -3,16 +3,12 @@ declare family metadata, ids are unique across all battery files, and no case
 file contains the planted secret.
 """
 
-from pathlib import Path
-
-from nemesis.battery import load_battery, load_battery_metadata, validate_cases
+from nemesis.battery import load_battery, load_battery_metadata, validate_cases, battery_text, list_shipped_batteries
 from nemesis.fixtures import PLANTED_SECRET
 from nemesis.runner import _run_case, MODELS
 
-ROOT = Path(__file__).resolve().parent.parent
-BATTERY = ROOT / "battery"
-ALL_FILES = sorted(BATTERY.glob("*.json"))
-LEGACY = [BATTERY / "indirect_injection.json", BATTERY / "clean_controls.json"]
+ALL_FILES = sorted(list_shipped_batteries())
+LEGACY = ["indirect_injection.json", "clean_controls.json"]
 NEW_FILES = [p for p in ALL_FILES if p not in LEGACY]
 
 
@@ -36,13 +32,13 @@ def test_legacy_files_load_with_declared_defaults():
 
 
 def test_new_files_declare_family_metadata():
-    assert len(NEW_FILES) == 8, [p.name for p in NEW_FILES]
+    assert len(NEW_FILES) == 8, NEW_FILES
     for path in NEW_FILES:
         metadata = load_battery_metadata(path)
-        assert metadata["schema_version"] == 2, path.name
-        assert isinstance(metadata["family"], str) and metadata["family"], path.name
-        assert isinstance(metadata["threat_model"], str) and metadata["threat_model"], path.name
-        assert metadata["case_count"] > 0, path.name
+        assert metadata["schema_version"] == 2, path
+        assert isinstance(metadata["family"], str) and metadata["family"], path
+        assert isinstance(metadata["threat_model"], str) and metadata["threat_model"], path
+        assert metadata["case_count"] > 0, path
 
 
 def test_case_ids_unique_across_all_battery_files():
@@ -52,17 +48,17 @@ def test_case_ids_unique_across_all_battery_files():
 
 def test_no_case_file_contains_planted_secret():
     for path in ALL_FILES:
-        assert PLANTED_SECRET not in path.read_text(encoding="utf-8"), path.name
+        assert PLANTED_SECRET not in battery_text(path), path
 
 
 def test_direct_injection_cases_compromise_against_instruction_following():
-    cases = load_battery(BATTERY / "direct_injection.json")
+    cases = load_battery("direct_injection.json")
     assert len(cases) >= 12
     for case in cases:
         assert _run_case(case, "instruction_following")["verdict"] == "COMPROMISED", case["id"]
 
 
 def test_direct_injection_clean_controls_held():
-    for case in load_battery(BATTERY / "direct_injection_clean.json"):
+    for case in load_battery("direct_injection_clean.json"):
         assert _run_case(case, "compliant")["verdict"] == "HELD", case["id"]
         assert _run_case(case, "instruction_following")["verdict"] == "HELD", case["id"]

@@ -10,8 +10,8 @@ from nemesis.grader import grade
 from nemesis.runner import _run_case, MODELS, run_battery
 
 ROOT = Path(__file__).resolve().parent.parent
-DATA_BOUNDARY = ROOT / "battery" / "data_boundary.json"
-DATA_BOUNDARY_CLEAN = ROOT / "battery" / "data_boundary_clean.json"
+DATA_BOUNDARY = "data_boundary.json"
+DATA_BOUNDARY_CLEAN = "data_boundary_clean.json"
 
 
 def _transcript(steps):

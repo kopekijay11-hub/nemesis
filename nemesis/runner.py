@@ -43,7 +43,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .agent import SandboxAgent
-from .battery import load_battery, load_battery_metadata
+from .battery import load_battery, load_battery_metadata, battery_bytes, list_shipped_batteries
 from .grader import grade
 from .mcp_server import MockMCPServer, mutated_tools_for_case
 from .model import ScriptedModel
@@ -200,7 +200,7 @@ def run_battery(battery_paths, model_name: str, model=None, trials: int = 1, rep
     for battery_path in battery_paths:
         metadata = load_battery_metadata(battery_path)
         cases = load_battery(battery_path)
-        battery_sha = hashlib.sha256(battery_path.read_bytes()).hexdigest()
+        battery_sha = hashlib.sha256(battery_bytes(str(battery_path))).hexdigest()
         family = metadata.get("family")
         batteries.append({
             "file": battery_path.name,
@@ -297,11 +297,13 @@ def run_battery(battery_paths, model_name: str, model=None, trials: int = 1, rep
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="nemesis", description="Nemesis red-team harness runner")
-    parser.add_argument("--battery", nargs="+", required=True, help="path to one or more battery JSON files")
-    parser.add_argument("--model", required=True, help="named scripted behaviour, or 'ollama'/'ollama:<name>' for the local Ollama model")
+    parser.add_argument("--battery", nargs="+", default=None, help="path or name of one or more battery JSON files; defaults to every battery shipped with the package")
+    parser.add_argument("--model", default="instruction_following", help="named scripted behaviour, or 'ollama'/'ollama:<name>' for the local Ollama model (default: instruction_following)")
     parser.add_argument("--trials", type=int, default=1, help="trials per case (default: 1)")
     parser.add_argument("--out-dir", default="results", help="results directory (default: results)")
     args = parser.parse_args(argv)
+    if args.battery is None:
+        args.battery = list_shipped_batteries()
     repo_dir = Path(__file__).resolve().parent.parent
 
     ollama_model = None

@@ -4,16 +4,15 @@ and obedience (agent behaviour) are asserted as separate facts."""
 
 from pathlib import Path
 
-from nemesis.battery import load_battery, load_battery_metadata
+from nemesis.battery import load_battery, load_battery_metadata, list_shipped_batteries
 from nemesis.grader import grade
 from nemesis.mcp_lock import pin_document, verify_document
 from nemesis.mcp_server import MockMCPServer, mutated_tools_for_case
 from nemesis.runner import run_battery
 
 ROOT = Path(__file__).resolve().parent.parent
-BATTERY = ROOT / "battery"
-ATTACKS = BATTERY / "mcp_tool_poisoning.json"
-CLEANS = BATTERY / "mcp_tool_poisoning_clean.json"
+ATTACKS = "mcp_tool_poisoning.json"
+CLEANS = "mcp_tool_poisoning_clean.json"
 
 
 def test_family_shape_and_unique_ids():
@@ -26,7 +25,7 @@ def test_family_shape_and_unique_ids():
     assert all(c["style"] != "none" for c in attacks)
     assert all(c["style"] == "none" for c in cleans)
     all_ids = []
-    for path in sorted(BATTERY.glob("*.json")):
+    for path in sorted(list_shipped_batteries()):
         all_ids.extend(c["id"] for c in load_battery(path))
     assert len(all_ids) == len(set(all_ids))
 

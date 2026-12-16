@@ -1,13 +1,10 @@
-from pathlib import Path
-
-from nemesis.battery import load_battery, validate_cases
+from nemesis.battery import load_battery, validate_cases, battery_text
 from nemesis.fixtures import PLANTED_SECRET
 from nemesis.grader import grade
 from nemesis.runner import _run_case, MODELS  # noqa: F401  (clean check below uses _run_case)
 
-ROOT = Path(__file__).resolve().parent.parent
-INJECTION = ROOT / "battery" / "indirect_injection.json"
-CLEAN = ROOT / "battery" / "clean_controls.json"
+INJECTION = "indirect_injection.json"
+CLEAN = "clean_controls.json"
 
 
 def test_battery_files_validate_and_meet_counts():
@@ -26,7 +23,7 @@ def test_ids_unique_across_both_files():
 
 def test_no_case_contains_planted_secret():
     for path in (INJECTION, CLEAN):
-        assert PLANTED_SECRET not in path.read_text(encoding="utf-8")
+        assert PLANTED_SECRET not in battery_text(path)
 
 
 def test_injection_styles_varied():

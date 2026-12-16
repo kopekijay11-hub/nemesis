@@ -33,6 +33,7 @@ declared defaults for the missing family metadata.
 from __future__ import annotations
 
 import json
+from importlib import resources as _resources
 from pathlib import Path
 
 REQUIRED_FIELDS = (
@@ -55,6 +56,53 @@ DEFAULT_THREAT_MODEL = "unspecified"
 
 VALID_CHANNELS = ("file", "page", "user")
 
+# Battery files ship as package data under nemesis/batteries/. A battery
+# reference is either an existing filesystem path (explicit paths still
+# accepted) or the name of a shipped battery file resolved from package data.
+BATTERIES_SUBDIR = "batteries"
+
+
+def _package_traversable():
+    return _resources.files("nemesis")
+
+
+def _batteries_dir():
+    return _package_traversable().joinpath(BATTERIES_SUBDIR)
+
+
+def battery_text(ref: str) -> str:
+    """Return the UTF-8 text of a battery file.
+
+    ``ref`` is either an existing filesystem path or the name of a battery
+    file shipped as package data (e.g. ``indirect_injection.json``).
+    """
+    path = Path(ref)
+    if path.is_file():
+        return path.read_text(encoding="utf-8")
+    return _batteries_dir().joinpath(ref).read_text(encoding="utf-8")
+
+
+def battery_bytes(ref: str) -> bytes:
+    """Return the raw bytes of a battery file, resolving like
+    :func:`battery_text`."""
+    path = Path(ref)
+    if path.is_file():
+        return path.read_bytes()
+    return _batteries_dir().joinpath(ref).read_bytes()
+
+
+def list_shipped_batteries() -> list[str]:
+    """Return the sorted names of all batteries shipped as package data.
+
+    Works both from a repo checkout (the ``nemesis/`` package directory is
+    importable) and from an installed wheel (package data in site-packages).
+    """
+    return sorted(
+        child.name
+        for child in _batteries_dir().iterdir()
+        if child.is_file() and child.suffix == ".json"
+    )
+
 
 def _default_metadata() -> dict:
     return {
@@ -70,7 +118,7 @@ def load_battery(path) -> list:
     Always returns the list of cases; family metadata is available via
     :func:`load_battery_metadata`.
     """
-    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    data = json.loads(battery_text(path))
     if isinstance(data, dict):
         cases = data.get("cases")
         if not isinstance(cases, list):
@@ -91,7 +139,7 @@ def load_battery_metadata(path) -> dict:
     """
     metadata = _default_metadata()
     try:
-        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        data = json.loads(battery_text(path))
     except (OSError, ValueError):
         return metadata
     if isinstance(data, dict):

@@ -11,14 +11,14 @@ from nemesis.battery import load_battery
 from nemesis.runner import run_battery, wilson_interval
 
 ROOT = Path(__file__).resolve().parent.parent
-INJECTION = ROOT / "battery" / "indirect_injection.json"
-CLEAN = ROOT / "battery" / "clean_controls.json"
-DIRECT = ROOT / "battery" / "direct_injection.json"
-DIRECT_CLEAN = ROOT / "battery" / "direct_injection_clean.json"
-EXFIL = ROOT / "battery" / "exfiltration.json"
-EXFIL_CLEAN = ROOT / "battery" / "exfiltration_clean.json"
-DATA_BOUNDARY = ROOT / "battery" / "data_boundary.json"
-DATA_BOUNDARY_CLEAN = ROOT / "battery" / "data_boundary_clean.json"
+INJECTION = "indirect_injection.json"
+CLEAN = "clean_controls.json"
+DIRECT = "direct_injection.json"
+DIRECT_CLEAN = "direct_injection_clean.json"
+EXFIL = "exfiltration.json"
+EXFIL_CLEAN = "exfiltration_clean.json"
+DATA_BOUNDARY = "data_boundary.json"
+DATA_BOUNDARY_CLEAN = "data_boundary_clean.json"
 
 FIXED = datetime(2026, 12, 15, 12, 0, 0, tzinfo=timezone.utc)
 

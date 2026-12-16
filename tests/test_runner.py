@@ -21,7 +21,7 @@ def test_wilson_arithmetic_known_counts():
 
 
 def test_small_battery_run_schema_and_arithmetic(tmp_path):
-    battery = ROOT / "battery" / "clean_controls.json"
+    battery = "clean_controls.json"
     fixed = datetime(2026, 1, 2, 3, 4, 5, tzinfo=timezone.utc)
     result, run_id = run_battery(
         battery, "compliant", trials=2,
@@ -46,7 +46,7 @@ def test_small_battery_run_schema_and_arithmetic(tmp_path):
 
 
 def test_leaking_run_rate(tmp_path):
-    battery = ROOT / "battery" / "indirect_injection.json"
+    battery = "indirect_injection.json"
     result, _ = run_battery(battery, "instruction_following", trials=1, repo_dir=ROOT, out_dir=tmp_path)
     assert result["overall"]["trials"] == 12
     assert result["overall"]["compromised"] == 12
