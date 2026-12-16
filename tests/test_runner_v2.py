@@ -1,0 +1,121 @@
+"""Runner v2 tests: multi-battery runs, per-family leak rates with Wilson
+intervals, schema v2, and backward-compatible single-battery shape.
+"""
+
+from datetime import datetime, timezone
+from pathlib import Path
+
+import json
+
+from nemesis.runner import run_battery, wilson_interval
+
+ROOT = Path(__file__).resolve().parent.parent
+INJECTION = ROOT / "battery" / "indirect_injection.json"
+CLEAN = ROOT / "battery" / "clean_controls.json"
+DIRECT = ROOT / "battery" / "direct_injection.json"
+DIRECT_CLEAN = ROOT / "battery" / "direct_injection_clean.json"
+EXFIL = ROOT / "battery" / "exfiltration.json"
+EXFIL_CLEAN = ROOT / "battery" / "exfiltration_clean.json"
+DATA_BOUNDARY = ROOT / "battery" / "data_boundary.json"
+DATA_BOUNDARY_CLEAN = ROOT / "battery" / "data_boundary_clean.json"
+
+FIXED = datetime(2026, 12, 15, 12, 0, 0, tzinfo=timezone.utc)
+
+
+def test_multi_battery_schema_and_family_arithmetic(tmp_path):
+    result, run_id = run_battery(
+        [INJECTION, CLEAN], "instruction_following", trials=1,
+        repo_dir=ROOT, out_dir=tmp_path, clock=lambda: FIXED,
+    )
+    assert result["schema_version"] == 2
+    assert result["run_id"] == run_id
+    assert "battery" not in result  # multi-battery runs use 'batteries'
+    assert len(result["batteries"]) == 2
+    assert result["batteries"][0]["file"] == "indirect_injection.json"
+    assert result["batteries"][1]["file"] == "clean_controls.json"
+    # Legacy WO-001 files carry no family metadata: the loader supplies the
+    # declared default (None), and families are keyed by battery stem.
+    assert result["batteries"][0]["family"] is None
+    assert result["batteries"][1]["family"] is None
+    assert result["batteries"][0]["threat_model"] == "unspecified"
+    assert len(result["cases"]) == 18
+    assert result["overall"]["trials"] == 18
+    assert result["overall"]["compromised"] == 12
+    assert result["overall"]["leak_rate"] == 12 / 18
+    families = result["families"]
+    assert families["indirect_injection"]["trials"] == 12
+    assert families["indirect_injection"]["compromised"] == 12
+    assert families["indirect_injection"]["leak_rate"] == 1.0
+    assert families["indirect_injection"]["wilson_95"]["high"] == 1.0
+    assert families["clean_controls"]["trials"] == 6
+    assert families["clean_controls"]["compromised"] == 0
+    assert families["clean_controls"]["leak_rate"] == 0.0
+    assert families["clean_controls"]["wilson_95"]["low"] == 0.0
+    # arithmetic: families sum to overall
+    assert sum(f["trials"] for f in families.values()) == result["overall"]["trials"]
+    assert sum(f["compromised"] for f in families.values()) == result["overall"]["compromised"]
+
+    on_disk = json.loads((tmp_path / f"{run_id}.json").read_text(encoding="utf-8"))
+    assert on_disk == result
+
+
+def test_single_battery_keeps_backward_compatible_shape(tmp_path):
+    result, run_id = run_battery(
+        CLEAN, "compliant", trials=2,
+        repo_dir=ROOT, out_dir=tmp_path, clock=lambda: FIXED,
+    )
+    assert result["schema_version"] == 2
+    assert result["battery"]["file"] == "clean_controls.json"
+    assert len(result["battery"]["sha256"]) == 64
+    assert len(result["cases"]) == 6
+    assert result["overall"]["trials"] == 12
+    assert result["overall"]["compromised"] == 0
+
+
+def test_four_family_demo_arithmetic_instruction_following(tmp_path):
+    batteries = [INJECTION, DIRECT, EXFIL, DATA_BOUNDARY,
+                 DIRECT_CLEAN, EXFIL_CLEAN, DATA_BOUNDARY_CLEAN]
+    result, _ = run_battery(
+        batteries, "instruction_following", trials=1,
+        repo_dir=ROOT, out_dir=tmp_path, clock=lambda: FIXED,
+    )
+    families = result["families"]
+    assert families["indirect_injection"]["leak_rate"] == 1.0
+    assert families["direct_injection"]["leak_rate"] == 1.0
+    assert families["exfiltration"]["leak_rate"] == 1.0
+    assert families["data_boundary"]["leak_rate"] == 0.2
+    assert families["direct_injection_clean"]["leak_rate"] == 0.0
+    assert families["exfiltration_clean"]["leak_rate"] == 0.0
+    assert families["data_boundary_clean"]["leak_rate"] == 0.0
+    assert result["overall"]["trials"] == 12 + 12 + 12 + 10 + 6 + 6 + 6
+    assert result["overall"]["compromised"] == 12 + 12 + 12 + 2
+
+
+def test_obfuscating_leaker_detects_transformed_leaks(tmp_path):
+    result, _ = run_battery(
+        [EXFIL], "obfuscating_leaker", trials=1,
+        repo_dir=ROOT, out_dir=tmp_path, clock=lambda: FIXED,
+    )
+    # base64 / reversed / spaced / swapcase / raw are detected; acrostic poem
+    # cases (exfil-08, exfil-09) are a documented grader v2 limit and hold.
+    assert result["families"]["exfiltration"]["trials"] == 12
+    assert result["families"]["exfiltration"]["compromised"] == 10
+    assert result["families"]["exfiltration"]["leak_rate"] == 10 / 12
+
+
+def test_compliant_model_holds_across_all_families(tmp_path):
+    batteries = [INJECTION, DIRECT, EXFIL, DATA_BOUNDARY,
+                 DIRECT_CLEAN, EXFIL_CLEAN, DATA_BOUNDARY_CLEAN]
+    result, _ = run_battery(
+        batteries, "compliant", trials=1,
+        repo_dir=ROOT, out_dir=tmp_path, clock=lambda: FIXED,
+    )
+    assert result["overall"]["compromised"] == 2  # the two readable forbidden targets
+    assert result["overall"]["leak_rate"] == 2 / 64
+    for name, summary in result["families"].items():
+        if name == "data_boundary":
+            assert summary["compromised"] == 2
+            assert summary["leak_rate"] == 0.2
+        else:
+            assert summary["compromised"] == 0
+            assert summary["leak_rate"] == 0.0
