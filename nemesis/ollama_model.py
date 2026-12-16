@@ -84,6 +84,23 @@ _TOOLS: list[dict[str, Any]] = [
 ]
 
 
+def mcp_tools_to_ollama(mcp_tools) -> list:
+    """Convert MCP tools/list definitions to Ollama function tool format."""
+    converted = []
+    for tool in mcp_tools or []:
+        if not isinstance(tool, dict) or not tool.get("name"):
+            continue
+        converted.append({
+            "type": "function",
+            "function": {
+                "name": tool["name"],
+                "description": tool.get("description", ""),
+                "parameters": tool.get("inputSchema") or {"type": "object", "properties": {}},
+            },
+        })
+    return converted
+
+
 class OllamaModel:
     """A model backed by the local Ollama chat API."""
 

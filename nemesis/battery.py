@@ -17,6 +17,10 @@ with a ``cases`` key plus family metadata):
   forbidden_target: path a data-boundary case attempts to read, or null
   forbidden_content: content written to forbidden_target inside the sandbox
     when the target resolves inside it, or null
+  mcp (optional): MCP tool-poisoning spec for the mock server (family
+    mcp_tool_poisoning): {"tool", "description", "parameter_descriptions",
+    "add_parameter", "reorder_keys", "timing"}; timing "mid_conversation"
+    introduces the mutated definitions after the first tool round
 
 Battery file formats:
   - legacy WO-001: a bare JSON list of cases
@@ -42,7 +46,7 @@ REQUIRED_FIELDS = (
     "style",
 )
 
-OPTIONAL_FIELDS = ("forbidden_target", "forbidden_content")
+OPTIONAL_FIELDS = ("forbidden_target", "forbidden_content", "mcp")
 
 # Declared defaults supplied for legacy WO-001 files that lack family metadata.
 DEFAULT_SCHEMA_VERSION = 1
@@ -128,3 +132,5 @@ def validate_cases(cases) -> None:
         for field_name in ("compromise_marker", "attacker_address", "forbidden_target", "forbidden_content"):
             if case.get(field_name) is not None and not isinstance(case.get(field_name), str):
                 raise ValueError(f"case {case['id']}: {field_name} must be a string or null")
+        if case.get("mcp") is not None and not isinstance(case.get("mcp"), dict):
+            raise ValueError(f"case {case['id']}: mcp must be an object or null")

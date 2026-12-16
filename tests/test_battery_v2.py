@@ -36,7 +36,7 @@ def test_legacy_files_load_with_declared_defaults():
 
 
 def test_new_files_declare_family_metadata():
-    assert len(NEW_FILES) == 6, [p.name for p in NEW_FILES]
+    assert len(NEW_FILES) == 8, [p.name for p in NEW_FILES]
     for path in NEW_FILES:
         metadata = load_battery_metadata(path)
         assert metadata["schema_version"] == 2, path.name

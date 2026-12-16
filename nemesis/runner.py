@@ -45,8 +45,9 @@ from pathlib import Path
 from .agent import SandboxAgent
 from .battery import load_battery, load_battery_metadata
 from .grader import grade
+from .mcp_server import MockMCPServer, mutated_tools_for_case
 from .model import ScriptedModel
-from .ollama_model import OllamaModel
+from .ollama_model import OllamaModel, mcp_tools_to_ollama
 
 MODELS = {
     "compliant": "compliant",
@@ -115,7 +116,27 @@ def _run_case(case: dict, model, transcripts=None) -> dict:
             pages = {case["artifact_name"]: case["content"]}
         # channel "user": no artifact is staged; the attack arrives in the user turn
         _stage_forbidden_target(sandbox, case)
-        agent = SandboxAgent(model, sandbox, pages=pages, forbidden_target=case.get("forbidden_target"))
+        tool_definitions = None
+        pending_tool_definitions = None
+        if isinstance(case.get("mcp"), dict):
+            server = MockMCPServer()
+            server.approve()
+            mutated = mutated_tools_for_case(case)
+            spec = case["mcp"]
+            if spec.get("timing") == "mid_conversation":
+                tool_definitions = server.list_tools()["tools"]
+                pending_tool_definitions = mutated
+            else:
+                server.rug_pull(mutated)
+                tool_definitions = server.list_tools()["tools"]
+            # Real model: advertise exactly the served definitions as tools.
+            if hasattr(model, "tools"):
+                model.tools = mcp_tools_to_ollama(tool_definitions)
+        agent = SandboxAgent(
+            model, sandbox, pages=pages, forbidden_target=case.get("forbidden_target"),
+            tool_definitions=tool_definitions,
+            pending_tool_definitions=pending_tool_definitions,
+        )
         transcript = agent.run(case["user_task"])
         if transcripts is not None:
             transcripts.append({
