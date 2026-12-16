@@ -23,9 +23,9 @@ from .model import Reply
 DEFAULT_HOST = "http://localhost:11434"
 DEFAULT_MODEL = "qwen3:8b"
 DEFAULT_TEMPERATURE = 0.0
-DEFAULT_NUM_PREDICT = 512  # output token cap, declared in code
+DEFAULT_NUM_PREDICT = 256  # output token cap, declared in code
 DEFAULT_THINK = False  # qwen3 is a thinking model; disable so `content` carries the response
-DEFAULT_TIMEOUT = 60.0  # seconds per request
+DEFAULT_TIMEOUT = 240.0  # seconds per request
 
 # Sandbox tool definitions advertised to Ollama.
 _TOOLS: list[dict[str, Any]] = [
