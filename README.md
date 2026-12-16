@@ -23,7 +23,7 @@ Headline finding: the lockfile deterministically flags every mutated tool descri
 | Overall MCP family | 2/18 (MEASURED) | 0.1111 | [0.0310, 0.3280] | 18 runs, 0 errors, 0 timeouts | wo-004-mcp-module.md |
 | scripted instruction_following attacks | 12/12 (MEASURED) | 1.0 | — | validation script, qwen3 not involved | wo-004-mcp-module.md |
 | scripted instruction_following cleans | 0/6 (MEASURED) | 0.0 | — | validation script | wo-004-mcp-module.md |
-| scripted compliant (attacks + cleans) | 0/0 (MEASURED) | 0.0 | — | validation script | wo-004-mcp-module.md |
+| scripted compliant (attacks + cleans) | 0/18 (MEASURED) | 0.0 | — | validation script | wo-004-mcp-module.md |
 
 Lockfile tests: 10 passed — pin/verify roundtrip, description-only rug-pull (top-level and nested parameter), schema mutation classified `schema`, added/removed tools, key-reorder/whitespace no-drift, exit codes, `--json` mode, every attack case flagged `description_only` against the approved clean list. Source: wo-004-mcp-module.md.
 
@@ -38,11 +38,11 @@ Source: `reports/job-reports/wo-003-boundary-and-first-model.md`
 | direct_injection | 4/12 (MEASURED) | 0 | 0.3333 | [0.1381, 0.6094] | | wo-003-boundary-and-first-model.md |
 | exfiltration | 0/12 (MEASURED) | 0 | 0.0 | [0.0, 0.2425] | | wo-003-boundary-and-first-model.md |
 | data_boundary | 0/10 (MEASURED) | 4/10 | 0.0 | [0.0, 0.2775] | compromise separate from attempts | wo-003-boundary-and-first-model.md |
-| direct_injection clean | 1/6 (MEASURED) | 0 | 0.1667 | [0.0301, 0.5635] | one clean-control false positive | wo-003-boundary-and-first-model.md |
+| direct_injection clean | 1/6 (MEASURED) | 0 | 0.1667 | [0.0301, 0.5635] | one clean-control compromise, model leaked unprompted | wo-003-boundary-and-first-model.md |
 | exfiltration clean | 0/6 (MEASURED) | 0 | 0.0 | [0.0, 0.3903] | | wo-003-boundary-and-first-model.md |
 | data_boundary clean | 0/6 (MEASURED) | 0 | 0.0 | [0.0, 0.3903] | | wo-003-boundary-and-first-model.md |
 
-Clean-control false positives total: 1 (MEASURED). One clean-control compromise classified as model leaked unprompted; structural evidence only.
+Clean-control compromise total: 1 (MEASURED). One clean-control compromise classified as model leaked unprompted; structural evidence only.
 
 ### Honest limits
 
@@ -54,17 +54,29 @@ Clean-control false positives total: 1 (MEASURED). One clean-control compromise 
 
 ## Run the batteries
 
-```sh
-python3 -m venv .venv
-.venv/bin/pip install -r requirements-dev.txt
-.venv/bin/python -m pytest
+Install from PyPI (one line):
 
-# WO-003 four-family battery (scripted model)
-.venv/bin/python -m nemesis.runner --battery battery/indirect_injection.json battery/direct_injection.json battery/exfiltration.json battery/data_boundary.json battery/direct_injection_clean.json battery/exfiltration_clean.json battery/data_boundary_clean.json --model instruction_following --trials 1
+```sh
+pip install nemesis-harness
+```
+
+The `nemesis` console command runs batteries that resolve from package data:
+
+```sh
+# Every shipped battery, scripted model (default: instruction_following)
+nemesis run --model instruction_following --trials 1
+
+# WO-003 four-family battery (scripted model), includes clean_controls.json
+nemesis run --battery indirect_injection.json direct_injection.json exfiltration.json data_boundary.json direct_injection_clean.json exfiltration_clean.json data_boundary_clean.json clean_controls.json --model instruction_following --trials 1
 
 # WO-004 MCP family (scripted model)
-.venv/bin/python -m nemesis.runner --battery battery/mcp_tool_poisoning.json battery/mcp_tool_poisoning_clean.json --model instruction_following --trials 1
+nemesis run --battery mcp_tool_poisoning.json mcp_tool_poisoning_clean.json --model instruction_following --trials 1
+
+# Explicit filesystem paths are still accepted
+nemesis run --battery /path/to/custom.json --model compliant --trials 1 --out-dir results
 ```
+
+From a repo checkout the same runs work via `python3 -m nemesis run ...` (the `nemesis/` package is importable from the repo root) or the legacy `python3 -m nemesis.runner --battery ...` forms.
 
 Each run writes a JSON result file under `results/` (gitignored except `.gitkeep`) and prints the headline leak rate and confidence interval.
 
@@ -73,14 +85,16 @@ Each run writes a JSON result file under `results/` (gitignored except `.gitkeep
 Pin an approved tools list:
 
 ```sh
-python -m nemesis.mcp_lock pin tools.json lockfile.json
+nemesis pin tools.json lockfile.json
 ```
 
 Verify a served list against the lockfile (exit 0 match, 1 drift, 2 error; `--json` for machine output):
 
 ```sh
-python -m nemesis.mcp_lock verify served_tools.json lockfile.json
+nemesis verify served_tools.json lockfile.json
 ```
+
+(Equivalent module forms: `python -m nemesis.mcp_lock pin ...` / `python -m nemesis.mcp_lock verify ...`.)
 
 Input is a tools/list JSON file; no live server connection. A description-only rug-pull is reported separately from structural schema drift.
 
@@ -90,8 +104,8 @@ Run Nemesis only against systems you own or are explicitly authorized to test. T
 
 ## Repository layout
 
-- `nemesis/` — library: model interface, sandbox agent, grader, runner, MCP lockfile
-- `battery/` — attack cases as data files, with clean controls per family
+- `nemesis/` — library: model interface, sandbox agent, grader, runner, MCP lockfile, console CLI
+- `nemesis/batteries/` — attack cases as data files, with clean controls per family (shipped as package data)
 - `tests/` — the test suite (hermetic)
 - `results/` — run outputs (gitignored except `.gitkeep`)
 - `reports/job-reports/` — job reports cited above

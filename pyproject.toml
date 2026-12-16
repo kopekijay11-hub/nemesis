@@ -3,16 +3,24 @@ requires = ["setuptools>=61"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "nemesis"
-version = "0.1.0"
+name = "nemesis-harness"
+version = "0.3.0"
 description = "Nemesis — a red-team harness for AI agents. It finds out if your agent can be turned."
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
 dependencies = []
+authors = [{ name = "kopekijay11-hub", email = "kopekijay11-hub@users.noreply.github.com" }]
 
 [project.scripts]
-nemesis = "nemesis.runner:main"
+nemesis = "nemesis.cli:main"
+
+[project.urls]
+homepage = "https://github.com/kopekijay11-hub/nemesis"
+repository = "https://github.com/kopekijay11-hub/nemesis"
 
 [tool.setuptools]
 packages = ["nemesis"]
+
+[tool.setuptools.package-data]
+nemesis = ["batteries/*.json"]
