@@ -1,0 +1,94 @@
+name: Nemesis MCP lockfile verify
+description: |
+  Gate CI on MCP tool-definition drift. Verifies an MCP server (fetched live
+  over stdio) or a tools/list JSON file against a Nemesis lockfile using the
+  nemesis-harness package from PyPI. Drift (exit 1) fails the step; the diff
+  is printed to the log and written to the step summary. Stdlib only, no
+  secrets or tokens required.
+inputs:
+  lockfile:
+    description: Path to the Nemesis lockfile to verify against.
+    required: true
+  server:
+    description: |
+      Command to spawn an MCP server over stdio; nemesis fetches tools/list
+      from it live (initialize handshake, notifications/initialized,
+      tools/list). Mutually exclusive with tools-json.
+      Example: python -m nemesis.mcp_server stdio
+    required: false
+  tools-json:
+    description: |
+      Path to a tools/list JSON file to verify. Mutually exclusive with
+      server.
+    required: false
+  version:
+    description: nemesis-harness version to install from PyPI (default: latest).
+    required: false
+    default: ""
+  server-timeout:
+    description: Per-request stdio timeout in seconds (default: 10).
+    required: false
+    default: "10"
+outputs:
+  status:
+    description: match or drift from the verify step
+runs:
+  using: composite
+  steps:
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: "3.x"
+
+    - name: Install nemesis-harness from PyPI
+      shell: bash
+      run: |
+        if [ -n "${{ inputs.version }}" ]; then
+          python -m pip install --quiet "nemesis-harness==${{ inputs.version }}"
+        else
+          python -m pip install --quiet nemesis-harness
+        fi
+
+    - name: Validate inputs
+      shell: bash
+      run: |
+        if [ -n "${{ inputs.server }}" ] && [ -n "${{ inputs.tools-json }}" ]; then
+          echo "error: server and tools-json are mutually exclusive" >&2
+          exit 2
+        fi
+        if [ -z "${{ inputs.server }}" ] && [ -z "${{ inputs.tools-json }}" ]; then
+          echo "error: one of server or tools-json is required" >&2
+          exit 2
+        fi
+
+    - name: Verify MCP lockfile
+      shell: bash
+      id: verify
+      run: |
+        set +e
+        if [ -n "${{ inputs.server }}" ]; then
+          nemesis verify --json --server "${{ inputs.server }}" --server-timeout "${{ inputs.server-timeout }}" "${{ inputs.lockfile }}" > "$RUNNER_TEMP/nemesis-verify.out" 2>&1
+        else
+          nemesis verify --json "${{ inputs.tools-json }}" "${{ inputs.lockfile }}" > "$RUNNER_TEMP/nemesis-verify.out" 2>&1
+        fi
+        code=$?
+        cat "$RUNNER_TEMP/nemesis-verify.out"
+        {
+          echo "## Nemesis MCP lockfile verify"
+          echo
+          echo "exit code: $code"
+          echo
+          echo "### diff"
+          echo
+          echo "\`\`\`json"
+          cat "$RUNNER_TEMP/nemesis-verify.out"
+          echo "\`\`\`"
+        } >> "$GITHUB_STEP_SUMMARY"
+        if [ "$code" -eq 0 ]; then
+          echo "status=match" >> "$GITHUB_OUTPUT"
+        elif [ "$code" -eq 1 ]; then
+          echo "status=drift" >> "$GITHUB_OUTPUT"
+        else
+          echo "status=error" >> "$GITHUB_OUTPUT"
+        fi
+        exit $code

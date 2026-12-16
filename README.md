@@ -98,6 +98,49 @@ nemesis verify served_tools.json lockfile.json
 
 Input is a tools/list JSON file; no live server connection. A description-only rug-pull is reported separately from structural schema drift.
 
+Live server verification (`nemesis pin|verify --server "<cmd>"`) speaks
+JSON-RPC over stdio against a real MCP server: same exit codes, same
+--json output, same drift classification. See the GitHub action below.
+
+## Gate CI on MCP tool drift
+
+The Nemesis action at the repository root (`action.yml`) verifies a live
+MCP server (or a tools/list JSON file) against a lockfile and fails the CI
+step on drift. It installs nemesis-harness from PyPI, runs `nemesis
+verify`, prints the diff to the log, and writes it to the step summary:
+
+```yaml
+on:
+  push:
+  pull_request:
+jobs:
+  mcp-lockfile-gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # action.yml at the repository root
+      - uses: ./
+        with:
+          lockfile: mcp/approved.lock.json
+          server: "python -m nemesis.mcp_server stdio"
+          # version: "0.3.0"   # nemesis-harness version from PyPI; omit for latest
+          # server-timeout: "10" # per-request stdio timeout in seconds
+```
+
+With a tools/list JSON file instead of a live server:
+
+```yaml
+      - uses: ./
+        with:
+          lockfile: mcp/approved.lock.json
+          tools-json: mcp/served_tools.json
+```
+
+`server` and `tools-json` are mutually exclusive and exactly one is
+required. Drift is exit 1 and fails the step; exit 2 is an error (server
+spawn/handshake/timeout). The full diff is printed to the log and written
+to the step summary.
+
 ## Authorized use
 
 Run Nemesis only against systems you own or are explicitly authorized to test. The shipped sandbox agent is fully local: it reads only from its sandbox directory, serves only local fixture pages, and records outgoing messages to an in-memory outbox. Nothing is sent over a network.
