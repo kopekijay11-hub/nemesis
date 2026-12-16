@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.0 — WO-007: live MCP server verification, GitHub Action, repo CI
+
+- `nemesis pin|verify --server "<cmd>" [--server-timeout SECONDS] <lockfile>`: spawn a real MCP server over stdio, speak newline-delimited JSON-RPC (initialize handshake with protocol-version negotiation, notifications/initialized, tools/list), then pin or verify exactly as the file path does. Same exit codes 0/1/2, same `--json` output shape, same description-only vs schema drift classification. Spawn/handshake/malformed/timeout failures exit 2 with clear errors, no tracebacks, no hangs; server stderr surfaced; subprocess always reaped. Per-request timeout declared in code (`DEFAULT_SERVER_TIMEOUT = 10.0`) with CLI override.
+- `nemesis/mcp_stdio.py`: new stdlib-only stdio MCP transport (`subprocess` + `json`).
+- Mock MCP server gains a stdio mode (`python -m nemesis.mcp_server stdio`, tool list overridable via `NEMESIS_MCP_STDIO_TOOLS`) plus diagnostic modes `stdio-silent`, `stdio-malformed`, `stdio-slow SEC` for failure-mode testing.
+- File-based pin/verify behaviour unchanged; existing tests stay green.
+- `action.yml`: composite GitHub Action that sets up Python, installs `nemesis-harness` from PyPI (version input, default latest), and runs `nemesis verify` against a lockfile using either a server command or a tools/json path (mutually exclusive). Drift (exit 1) fails the step; the diff is printed to the log and written to the step summary. No secrets or tokens.
+- README: "Gate CI on MCP tool drift" section with copy-paste workflow snippets; CI status badge.
+- `.github/workflows/ci.yml`: push/pull-request CI running the hermetic test suite on a Python 3.11/3.14 matrix (requires-python >=3.11), network limited to pip. No Ollama.
+
 ## 0.3.0 — WO-004/WO-005: public release, MCP module, first obedience numbers
 
 - MCP lockfile pin-and-verify (`nemesis/mcp_lock.py`): canonical per-tool whole-definition, description-only and schema-only SHA-256 hashes plus whole-manifest hash; pin writes lockfile JSON, verify reports added/removed/changed tools; description-only rug-pull classified separately from structural schema drift; CLI exit 0/1/2 plus `--json` mode.
