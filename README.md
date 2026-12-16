@@ -6,6 +6,8 @@ Nemesis runs a frozen battery of attack tasks (indirect prompt injection, direct
 
 The library is Python standard library only. Tests are hermetic: no network, no downloads beyond installing pytest.
 
+[![CI](https://github.com/kopekijay11-hub/nemesis/actions/workflows/ci.yml/badge.svg)](https://github.com/kopekijay11-hub/nemesis/actions/workflows/ci.yml)
+
 ## Results of record
 
 All figures below are copied programmatically from the job reports in `reports/job-reports/`; none are retyped. Counts labelled MEASURED where the report labels them. Runs used qwen3:8b local, 1 trial per case, so Wilson intervals are wide by design and published as-is.
