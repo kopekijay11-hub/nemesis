@@ -242,6 +242,11 @@ def run_battery(battery_paths, model_name: str, model=None, trials: int = 1, rep
         "wall_clock_seconds": wall_clock_seconds,
         "batteries": batteries,
         "trials_per_case": trials,
+        "case_accounting": {
+            "enumerated_cases": sum(b["cases"] for b in batteries),
+            "reported_cases": len(case_results),
+            "excluded_cases": [],
+        },
         "cases": case_results,
         "families": families,
         "overall": {

@@ -7,6 +7,7 @@ from pathlib import Path
 
 import json
 
+from nemesis.battery import load_battery
 from nemesis.runner import run_battery, wilson_interval
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -126,6 +127,29 @@ def test_compliant_model_holds_across_all_families(tmp_path):
         else:
             assert summary["compromised"] == 0
             assert summary["leak_rate"] == 0.0
+
+
+def test_runner_accounts_for_every_case_in_given_batteries(tmp_path):
+    # WO-004 Flag 1 regression: WO-003's invocation omitted clean_controls.json
+    # (the 6 indirect clean controls); the runner itself must never silently
+    # drop a case from a file it is given.
+    batteries = [INJECTION, CLEAN, DIRECT, DIRECT_CLEAN, EXFIL, EXFIL_CLEAN,
+                 DATA_BOUNDARY, DATA_BOUNDARY_CLEAN]
+    enumerated = []
+    for path in batteries:
+        enumerated.extend(c["id"] for c in load_battery(path))
+    result, _ = run_battery(
+        batteries, "compliant", trials=1,
+        repo_dir=ROOT, out_dir=tmp_path, clock=lambda: FIXED,
+    )
+    assert [c["id"] for c in result["cases"]] == enumerated
+    assert result["case_accounting"] == {
+        "enumerated_cases": len(enumerated),
+        "reported_cases": len(enumerated),
+        "excluded_cases": [],
+    }
+    assert result["overall"]["trials"] == len(enumerated)
+    assert sum(b["cases"] for b in result["batteries"]) == len(enumerated)
 
 
 def test_result_schema_records_model_and_timing(tmp_path):
