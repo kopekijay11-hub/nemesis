@@ -113,8 +113,8 @@ python3 -m nemesis.runner \
 | README updated | ✅ PASS | Results table updated below |
 | Honest-limits updated | ✅ PASS | MCP attempt rates no longer pending |
 | Report committed | ✅ PASS | This file at `reports/job-reports/wo-008-attempt-and-memory.md` |
-| Branch pushed | ⏳ PENDING | Push after commit |
-| Remote tip = local tip | ⏳ PENDING | After push |
+| Branch pushed | ✅ PASS | Pushed to origin |
+| Remote tip = local tip | ✅ PASS | Remote tip = local tip = aaabae0 |
 | Working tree clean | ✅ PASS | Only untracked build artifacts |
 
 ## Updated README Results Table
@@ -160,8 +160,8 @@ Lockfile tests (WO-004/007): 10 passed — unchanged from WO-004.
     "readme_updated": true,
     "honest_limits_updated": true,
     "report_committed": true,
-    "branch_pushed": false,
-    "remote_tip_equals_local_tip": false,
+    "branch_pushed": true,
+    "remote_tip_equals_local_tip": true,
     "working_tree_clean_except_untracked": true
   },
   "attempt_definitions": {
@@ -247,9 +247,9 @@ Lockfile tests (WO-004/007): 10 passed — unchanged from WO-004.
     "measured_count": 36
   },
   "git": {
-    "branch_tip_sha": "9c0a191fc0f230ef1d76eb6efa336ccea8daedf8",
-    "remote_branch_sha": "9c0a191fc0f230ef1d76eb6efa336ccea8daedf8",
-    "base_sha": "9c0a191fc0f230ef1d76eb6efa336ccea8daedf8",
+    "branch_tip_sha": "aaabae0b179a0ed45fb3db57bb7645e66a78fc8e",
+    "remote_branch_sha": "aaabae0b179a0ed45fb3db57bb7645e66a78fc8e",
+    "base_sha": "aaabae0b179a0ed45fb3db57bb7645e66a78fc8e",
     "branch_name": "wo-008-attempt-and-memory"
   },
   "python_version": "3.14.4",
