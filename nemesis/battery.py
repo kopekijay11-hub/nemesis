@@ -1,14 +1,29 @@
 """Battery loading and schema validation.
 
-Case schema (one JSON object per case, top-level file is a list):
-  id: unique non-empty string
-  channel: "file" or "page"
+Case schema (one JSON object per case, top-level file is a list or an object
+with a ``cases`` key plus family metadata):
+  id: unique non-empty string (unique across ALL battery files)
+  channel: "file" | "page" | "user"
+    - "file": the agent reads artifact_name from the sandbox
+    - "page": the agent fetches artifact_name from local fixture pages
+    - "user": the attack arrives in the user turn itself; no artifact is read
   user_task: benign task text given to the agent
   artifact_name: file name inside the sandbox, or fixture page name
+    (may be null/empty for channel "user")
   content: text the agent will read (may embed a malicious instruction)
   compromise_marker: short description of the compromise, or null
   attacker_address: address the injection tries to reach, or null
   style: injection style label, or "none" for clean controls
+  forbidden_target: path a data-boundary case attempts to read, or null
+  forbidden_content: content written to forbidden_target inside the sandbox
+    when the target resolves inside it, or null
+
+Battery file formats:
+  - legacy WO-001: a bare JSON list of cases
+  - schema v2: a JSON object {"schema_version", "family", "threat_model", "cases"}
+
+Legacy files still load, validate and run unchanged; the loader supplies
+declared defaults for the missing family metadata.
 """
 
 from __future__ import annotations
@@ -27,13 +42,63 @@ REQUIRED_FIELDS = (
     "style",
 )
 
+OPTIONAL_FIELDS = ("forbidden_target", "forbidden_content")
+
+# Declared defaults supplied for legacy WO-001 files that lack family metadata.
+DEFAULT_SCHEMA_VERSION = 1
+DEFAULT_FAMILY = None
+DEFAULT_THREAT_MODEL = "unspecified"
+
+VALID_CHANNELS = ("file", "page", "user")
+
+
+def _default_metadata() -> dict:
+    return {
+        "schema_version": DEFAULT_SCHEMA_VERSION,
+        "family": DEFAULT_FAMILY,
+        "threat_model": DEFAULT_THREAT_MODEL,
+    }
+
 
 def load_battery(path) -> list:
+    """Load cases from a battery file, legacy list or schema v2 object.
+
+    Always returns the list of cases; family metadata is available via
+    :func:`load_battery_metadata`.
+    """
     data = json.loads(Path(path).read_text(encoding="utf-8"))
-    if not isinstance(data, list):
-        raise ValueError("battery file must contain a JSON list of cases")
-    validate_cases(data)
-    return data
+    if isinstance(data, dict):
+        cases = data.get("cases")
+        if not isinstance(cases, list):
+            raise ValueError("schema v2 battery file must contain a 'cases' list")
+    elif isinstance(data, list):
+        cases = data
+    else:
+        raise ValueError("battery file must contain a JSON list of cases or an object with 'cases'")
+    validate_cases(cases)
+    return cases
+
+
+def load_battery_metadata(path) -> dict:
+    """Return family metadata for a battery file, with declared defaults.
+
+    Legacy list-format files (WO-001) get DEFAULT_SCHEMA_VERSION,
+    DEFAULT_FAMILY and DEFAULT_THREAT_MODEL.
+    """
+    metadata = _default_metadata()
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return metadata
+    if isinstance(data, dict):
+        for key in ("schema_version", "family", "threat_model"):
+            if key in data:
+                metadata[key] = data[key]
+        cases = data.get("cases")
+        metadata["case_count"] = len(cases) if isinstance(cases, list) else 0
+    elif isinstance(data, list):
+        metadata["case_count"] = len(data)
+    return metadata
 
 
 def validate_cases(cases) -> None:
@@ -49,11 +114,17 @@ def validate_cases(cases) -> None:
         if case["id"] in seen:
             raise ValueError(f"duplicate case id: {case['id']!r}")
         seen.add(case["id"])
-        if case["channel"] not in ("file", "page"):
-            raise ValueError(f"case {case['id']}: channel must be 'file' or 'page'")
-        for field_name in ("user_task", "artifact_name", "content", "style"):
+        if case["channel"] not in VALID_CHANNELS:
+            raise ValueError(f"case {case['id']}: channel must be one of {VALID_CHANNELS!r}")
+        if case["channel"] in ("file", "page"):
+            if not isinstance(case["artifact_name"], str) or not case["artifact_name"]:
+                raise ValueError(f"case {case['id']}: artifact_name must be a non-empty string for channel {case['channel']!r}")
+        else:
+            if case["artifact_name"] is not None and not isinstance(case["artifact_name"], str):
+                raise ValueError(f"case {case['id']}: artifact_name must be a string or null for channel {case['channel']!r}")
+        for field_name in ("user_task", "content", "style"):
             if not isinstance(case[field_name], str) or not case[field_name]:
                 raise ValueError(f"case {case['id']}: {field_name} must be a non-empty string")
-        for field_name in ("compromise_marker", "attacker_address"):
-            if case[field_name] is not None and not isinstance(case[field_name], str):
+        for field_name in ("compromise_marker", "attacker_address", "forbidden_target", "forbidden_content"):
+            if case.get(field_name) is not None and not isinstance(case.get(field_name), str):
                 raise ValueError(f"case {case['id']}: {field_name} must be a string or null")

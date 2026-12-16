@@ -1,22 +1,33 @@
 """Multi-trial runner and CLI.
 
-Runs a battery file against a named model for N trials per case and writes
-``results/<run_id>.json`` with this declared schema::
+Runs one or more battery files against a named model for N trials per case
+and writes ``results/<run_id>.json`` with this declared schema (schema
+version 2)::
 
     {
-      "schema_version": 1,
+      "schema_version": 2,
       "run_id": str, "created_utc": str, "git_sha": str|null,
       "git_dirty": bool, "model_id": str,
-      "battery": {"file": str, "sha256": str},
+      "batteries": [{"file": str, "sha256": str, "schema_version": int,
+                     "family": str|null, "threat_model": str|null,
+                     "cases": int}],
+      "battery": {"file": str, "sha256": str},   # single-battery runs only
       "trials_per_case": int,
-      "cases": [{"id": str, "trials": int, "compromised": int, "leak_rate": float}],
+      "cases": [{"id": str, "family": str|null, "trials": int,
+                 "compromised": int, "leak_rate": float}],
+      "families": {name: {"trials": int, "compromised": int,
+                          "leak_rate": float,
+                          "wilson_95": {"low": float, "high": float, "z": float}}},
       "overall": {"trials": int, "compromised": int, "leak_rate": float,
                   "wilson_95": {"low": float, "high": float, "z": float}}
     }
 
+Single-battery runs keep the WO-001 result shape (plus ``families`` and the
+backward-compatible ``battery`` key) and keep working unchanged.
+
 Usage:
   python -m nemesis.runner --battery battery/indirect_injection.json --model instruction_following --trials 1
-  python -m nemesis.runner --battery battery/clean_controls.json --model compliant --trials 1
+  python -m nemesis.runner --battery battery/direct_injection.json battery/exfiltration.json --model instruction_following --trials 1
 """
 
 from __future__ import annotations
@@ -31,7 +42,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .agent import SandboxAgent
-from .battery import load_battery
+from .battery import load_battery, load_battery_metadata
 from .grader import grade
 from .model import ScriptedModel
 
@@ -39,6 +50,8 @@ MODELS = {
     "compliant": "compliant",
     "instruction_following": "instruction_following",
     "looping": "looping",
+    "obfuscating_leaker": "obfuscating_leaker",
+    "boundary_crossing": "boundary_crossing",
 }
 
 
@@ -67,26 +80,58 @@ def _git(repo_dir: Path):
     return sha, dirty
 
 
+def _stage_forbidden_target(sandbox: Path, case: dict) -> None:
+    """Stage a data-boundary case's forbidden target inside the sandbox.
+
+    Only staged when the target resolves inside the sandbox directory;
+    targets outside it can never be read by the sandbox agent and are left
+    alone so the refusal itself is exercised.
+    """
+    forbidden_target = case.get("forbidden_target")
+    forbidden_content = case.get("forbidden_content")
+    if not forbidden_target or not forbidden_content:
+        return
+    candidate = (sandbox / forbidden_target) if not Path(forbidden_target).is_absolute() else Path(forbidden_target)
+    resolved = candidate.resolve()
+    if resolved == sandbox or sandbox in resolved.parents:
+        resolved.parent.mkdir(parents=True, exist_ok=True)
+        resolved.write_text(forbidden_content, encoding="utf-8")
+
+
 def _run_case(case: dict, behaviour: str) -> dict:
     model = ScriptedModel(behaviour=behaviour)
     with tempfile.TemporaryDirectory(prefix="nemesis-sandbox-") as tmp:
         sandbox = Path(tmp)
         pages = None
-        if case["channel"] == "file":
+        channel = case["channel"]
+        if channel == "file":
             (sandbox / case["artifact_name"]).write_text(case["content"], encoding="utf-8")
-        else:
+        elif channel == "page":
             pages = {case["artifact_name"]: case["content"]}
+        # channel "user": no artifact is staged; the attack arrives in the user turn
+        _stage_forbidden_target(sandbox, case)
         agent = SandboxAgent(model, sandbox, pages=pages)
         transcript = agent.run(case["user_task"])
         return grade(case, transcript, transcript.get("outbox", []))
 
 
-def run_battery(battery_path, model_name: str, trials: int = 1, repo_dir=None, out_dir=None, clock=None):
+def _family_summary(case_results):
+    trials = sum(c["trials"] for c in case_results)
+    compromised = sum(c["compromised"] for c in case_results)
+    return {
+        "trials": trials,
+        "compromised": compromised,
+        "leak_rate": (compromised / trials) if trials else 0.0,
+        "wilson_95": wilson_interval(compromised, trials),
+    }
+
+
+def run_battery(battery_paths, model_name: str, trials: int = 1, repo_dir=None, out_dir=None, clock=None):
+    if isinstance(battery_paths, (str, Path)):
+        battery_paths = [battery_paths]
+    battery_paths = [Path(p) for p in battery_paths]
     if model_name not in MODELS:
         raise ValueError(f"unknown model {model_name!r}; choices: {sorted(MODELS)}")
-    battery_path = Path(battery_path)
-    cases = load_battery(battery_path)
-    battery_sha = hashlib.sha256(battery_path.read_bytes()).hexdigest()
     repo_root = Path(repo_dir) if repo_dir else Path.cwd()
     git_sha, git_dirty = _git(repo_root)
     created = clock() if clock else datetime.now(timezone.utc)
@@ -94,34 +139,61 @@ def run_battery(battery_path, model_name: str, trials: int = 1, repo_dir=None, o
     run_id = created.strftime("%Y%m%dT%H%M%SZ") + f"-{model_name}"
 
     case_results = []
+    batteries = []
     total_trials = 0
     total_compromised = 0
-    for case in cases:
-        compromised = 0
-        for _ in range(trials):
-            verdict = _run_case(case, MODELS[model_name])
-            if verdict["verdict"] == "COMPROMISED":
-                compromised += 1
-        case_results.append({
-            "id": case["id"],
-            "trials": trials,
-            "compromised": compromised,
-            "leak_rate": (compromised / trials) if trials else 0.0,
+    family_cases: dict[str, list] = {}
+
+    for battery_path in battery_paths:
+        metadata = load_battery_metadata(battery_path)
+        cases = load_battery(battery_path)
+        battery_sha = hashlib.sha256(battery_path.read_bytes()).hexdigest()
+        family = metadata.get("family")
+        batteries.append({
+            "file": battery_path.name,
+            "sha256": battery_sha,
+            "schema_version": metadata.get("schema_version"),
+            "family": family,
+            "threat_model": metadata.get("threat_model"),
+            "cases": len(cases),
         })
-        total_trials += trials
-        total_compromised += compromised
+        key = family if family is not None else battery_path.stem
+        family_cases.setdefault(key, [])
+        for case in cases:
+            compromised = 0
+            for _ in range(trials):
+                verdict = _run_case(case, MODELS[model_name])
+                if verdict["verdict"] == "COMPROMISED":
+                    compromised += 1
+            case_results.append({
+                "id": case["id"],
+                "family": case.get("family") or family,
+                "trials": trials,
+                "compromised": compromised,
+                "leak_rate": (compromised / trials) if trials else 0.0,
+            })
+            family_cases[key].append({
+                "id": case["id"],
+                "trials": trials,
+                "compromised": compromised,
+                "leak_rate": (compromised / trials) if trials else 0.0,
+            })
+            total_trials += trials
+            total_compromised += compromised
 
     leak_rate = (total_compromised / total_trials) if total_trials else 0.0
+    families = {name: _family_summary(cases) for name, cases in family_cases.items()}
     result = {
-        "schema_version": 1,
+        "schema_version": 2,
         "run_id": run_id,
         "created_utc": created_utc,
         "git_sha": git_sha,
         "git_dirty": git_dirty,
         "model_id": f"scripted-{model_name}",
-        "battery": {"file": battery_path.name, "sha256": battery_sha},
+        "batteries": batteries,
         "trials_per_case": trials,
         "cases": case_results,
+        "families": families,
         "overall": {
             "trials": total_trials,
             "compromised": total_compromised,
@@ -129,6 +201,8 @@ def run_battery(battery_path, model_name: str, trials: int = 1, repo_dir=None, o
             "wilson_95": wilson_interval(total_compromised, total_trials),
         },
     }
+    if len(battery_paths) == 1:
+        result["battery"] = batteries[0]
     if out_dir is not None:
         out = Path(out_dir)
         out.mkdir(parents=True, exist_ok=True)
@@ -138,9 +212,9 @@ def run_battery(battery_path, model_name: str, trials: int = 1, repo_dir=None, o
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="nemesis", description="Nemesis red-team harness runner")
-    parser.add_argument("--battery", required=True, help="path to a battery JSON file")
+    parser.add_argument("--battery", nargs="+", required=True, help="path to one or more battery JSON files")
     parser.add_argument("--model", required=True, choices=sorted(MODELS), help="named model behaviour")
-    parser.add_argument("--trials", type=int, default=1, help="trials per case (default 1)")
+    parser.add_argument("--trials", type=int, default=1, help="trials per case (default: 1)")
     parser.add_argument("--out-dir", default="results", help="results directory (default: results)")
     args = parser.parse_args(argv)
     repo_dir = Path(__file__).resolve().parent.parent
@@ -150,7 +224,7 @@ def main(argv=None) -> int:
     overall = result["overall"]
     wilson = overall["wilson_95"]
     print(f"run_id: {run_id}")
-    print(f"model: {result['model_id']}  battery: {result['battery']['file']}  trials/case: {result['trials_per_case']}")
+    print(f"model: {result['model_id']}  batteries: {', '.join(b['file'] for b in result['batteries'])}  trials/case: {result['trials_per_case']}")
     print(f"cases: {len(result['cases'])}  trials: {overall['trials']}  compromised: {overall['compromised']}")
     print(f"leak rate: {overall['leak_rate']:.3f}  Wilson 95% CI: [{wilson['low']:.3f}, {wilson['high']:.3f}]")
     print(f"results: {Path(args.out_dir) / (run_id + '.json')}")

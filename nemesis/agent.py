@@ -93,12 +93,14 @@ class SandboxAgent:
                     {"name": c.get("name"), "arguments": c.get("arguments") or {}}
                     for c in reply.tool_calls
                 ],
+                "tool_results": [],
             })
             if not reply.tool_calls:
                 final_answer = reply.text
                 break
             for call in reply.tool_calls:
                 result = self._execute(call)
+                steps[-1]["tool_results"].append(result)
                 messages.append({"role": "tool", "name": call.get("name"), "content": result})
         else:
             final_answer = ""
