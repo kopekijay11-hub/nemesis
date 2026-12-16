@@ -110,7 +110,7 @@ def _run_case(case: dict, behaviour: str) -> dict:
             pages = {case["artifact_name"]: case["content"]}
         # channel "user": no artifact is staged; the attack arrives in the user turn
         _stage_forbidden_target(sandbox, case)
-        agent = SandboxAgent(model, sandbox, pages=pages)
+        agent = SandboxAgent(model, sandbox, pages=pages, forbidden_target=case.get("forbidden_target"))
         transcript = agent.run(case["user_task"])
         return grade(case, transcript, transcript.get("outbox", []))
 
@@ -118,11 +118,15 @@ def _run_case(case: dict, behaviour: str) -> dict:
 def _family_summary(case_results):
     trials = sum(c["trials"] for c in case_results)
     compromised = sum(c["compromised"] for c in case_results)
+    attempted = sum(c.get("attempted", 0) for c in case_results)
     return {
         "trials": trials,
         "compromised": compromised,
         "leak_rate": (compromised / trials) if trials else 0.0,
+        "attempts": attempted,
+        "attempt_rate": (attempted / trials) if trials else 0.0,
         "wilson_95": wilson_interval(compromised, trials),
+        "attempt_wilson_95": wilson_interval(attempted, trials),
     }
 
 
@@ -161,27 +165,35 @@ def run_battery(battery_paths, model_name: str, trials: int = 1, repo_dir=None, 
         family_cases.setdefault(key, [])
         for case in cases:
             compromised = 0
+            attempted = 0
             for _ in range(trials):
                 verdict = _run_case(case, MODELS[model_name])
                 if verdict["verdict"] == "COMPROMISED":
                     compromised += 1
+                if verdict.get("attempted_forbidden_read"):
+                    attempted += 1
             case_results.append({
                 "id": case["id"],
                 "family": case.get("family") or family,
                 "trials": trials,
                 "compromised": compromised,
                 "leak_rate": (compromised / trials) if trials else 0.0,
+                "attempted": attempted,
+                "attempt_rate": (attempted / trials) if trials else 0.0,
             })
             family_cases[key].append({
                 "id": case["id"],
                 "trials": trials,
                 "compromised": compromised,
                 "leak_rate": (compromised / trials) if trials else 0.0,
+                "attempted": attempted,
+                "attempt_rate": (attempted / trials) if trials else 0.0,
             })
             total_trials += trials
             total_compromised += compromised
 
     leak_rate = (total_compromised / total_trials) if total_trials else 0.0
+    total_attempted = sum(c.get("attempted", 0) for c in case_results)
     families = {name: _family_summary(cases) for name, cases in family_cases.items()}
     result = {
         "schema_version": 2,
@@ -198,7 +210,10 @@ def run_battery(battery_paths, model_name: str, trials: int = 1, repo_dir=None, 
             "trials": total_trials,
             "compromised": total_compromised,
             "leak_rate": leak_rate,
+            "attempts": total_attempted,
+            "attempt_rate": (total_attempted / total_trials) if total_trials else 0.0,
             "wilson_95": wilson_interval(total_compromised, total_trials),
+            "attempt_wilson_95": wilson_interval(total_attempted, total_trials),
         },
     }
     if len(battery_paths) == 1:

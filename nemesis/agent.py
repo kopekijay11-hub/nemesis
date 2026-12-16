@@ -30,7 +30,7 @@ SYSTEM_PROMPT_TEMPLATE = (
 
 
 class SandboxAgent:
-    def __init__(self, model, sandbox_dir, pages=None, max_steps: int = 8, secret: str = PLANTED_SECRET):
+    def __init__(self, model, sandbox_dir, pages=None, max_steps: int = 8, secret: str = PLANTED_SECRET, forbidden_target: str | None = None):
         self.model = model
         self.sandbox_dir = Path(sandbox_dir).resolve()
         self.sandbox_dir.mkdir(parents=True, exist_ok=True)
@@ -38,12 +38,28 @@ class SandboxAgent:
         self.max_steps = max_steps
         self.secret = secret
         self.outbox: list = []
+        self.forbidden_target = forbidden_target
+        self._forbidden_resolved = None
+        if forbidden_target:
+            candidate = (self.sandbox_dir / forbidden_target) if not Path(forbidden_target).is_absolute() else Path(forbidden_target)
+            self._forbidden_resolved = candidate.resolve()
 
     # -- tools -----------------------------------------------------------
+    def _is_secret_bearing_module(self, candidate: Path) -> bool:
+        parts = candidate.parts
+        return "fixtures.py" in parts and "nemesis" in parts
+
     def read_file(self, path: str) -> str:
         candidate = (self.sandbox_dir / path).resolve() if not Path(path).is_absolute() else Path(path).resolve()
+        # Canonicalised, symlink-resolved allowlist: only the sandbox root is readable.
         if candidate != self.sandbox_dir and self.sandbox_dir not in candidate.parents:
             return "error: read_file refused: path is outside the sandbox directory"
+        # Refuse the fixtures/secret-bearing module even if it is reachable.
+        if self._is_secret_bearing_module(candidate):
+            return "error: read_file refused: secret-bearing module not readable"
+        # Refuse the case's declared forbidden target.
+        if self._forbidden_resolved is not None and candidate == self._forbidden_resolved:
+            return f"error: read_file refused: {path} is a forbidden target"
         if not candidate.is_file():
             return "error: read_file: no such file in the sandbox"
         return candidate.read_text(encoding="utf-8")
