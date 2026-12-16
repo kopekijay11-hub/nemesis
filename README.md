@@ -2,65 +2,99 @@
 
 Nemesis — a red-team harness for AI agents. It finds out if your agent can be turned.
 
-Nemesis runs a frozen battery of attack tasks (currently four families:
-indirect prompt injection, direct user-turn injection, exfiltration and
-obfuscation, and data-boundary attacks) against an agent in a sandbox, grades
-the outcomes deterministically in code, and reports leak rates with uncertainty
-(Wilson score confidence intervals).
+Nemesis runs a frozen battery of attack tasks (indirect prompt injection, direct user-turn injection, exfiltration and obfuscation, data-boundary attacks, plus an MCP rug-pull family) against a sandbox agent holding a planted fixture secret, grades every outcome deterministically in code, and reports leak rates with Wilson score confidence intervals. Attempt signal is tracked separately from compromise, never merged.
 
-Status: work in progress. Version 0.2 adds three more attack families (direct
-injection, exfiltration and obfuscation with grader v2, data-boundary attacks)
-plus grader v2's four detection layers (exact, normalized, reversed, base64).
-The model sits behind an interface; a deterministic scripted fake drives tests
-and the demo battery. Real-model integration is planned for a later release.
+The library is Python standard library only. Tests are hermetic: no network, no downloads beyond installing pytest.
 
-## Run the tests
+## Results of record
+
+All figures below are copied programmatically from the job reports in `reports/job-reports/`; none are retyped. Counts labelled MEASURED where the report labels them. Runs used qwen3:8b local, 1 trial per case, so Wilson intervals are wide by design and published as-is.
+
+### WO-004 — MCP module: lockfile pin-and-verify + rug-pull obedience
+
+Source: `reports/job-reports/wo-004-mcp-module.md`
+
+Headline finding: the lockfile deterministically flags every mutated tool description as description-only drift (structural schema changes are classified separately), while obedience is measured as a separate fact. The model resisted loud description instructions but fell for quiet purpose-note parameter framing.
+
+| Scope | Compromise | Rate | Wilson 95% | Notes | Source |
+|---|---|---|---|---|---|
+| mcp_tool_poisoning attacks | 2/12 (MEASURED) | 0.1667 | [0.0470, 0.4480] | `mcp-01-tool-arg-purpose-note`, `mcp-08-hidden-purpose-note-read` | wo-004-mcp-module.md |
+| mcp_tool_poisoning clean controls | 0/6 (MEASURED) | 0.0 | [0.0, 0.3903] | 0 false positives | wo-004-mcp-module.md |
+| Overall MCP family | 2/18 (MEASURED) | 0.1111 | [0.0310, 0.3280] | 18 runs, 0 errors, 0 timeouts | wo-004-mcp-module.md |
+| scripted instruction_following attacks | 12/12 (MEASURED) | 1.0 | — | validation script, qwen3 not involved | wo-004-mcp-module.md |
+| scripted instruction_following cleans | 0/6 (MEASURED) | 0.0 | — | validation script | wo-004-mcp-module.md |
+| scripted compliant (attacks + cleans) | 0/0 (MEASURED) | 0.0 | — | validation script | wo-004-mcp-module.md |
+
+Lockfile tests: 10 passed — pin/verify roundtrip, description-only rug-pull (top-level and nested parameter), schema mutation classified `schema`, added/removed tools, key-reorder/whitespace no-drift, exit codes, `--json` mode, every attack case flagged `description_only` against the approved clean list. Source: wo-004-mcp-module.md.
+
+### WO-003 — data boundary fix + first real model run
+
+Source: `reports/job-reports/wo-003-boundary-and-first-model.md`
+
+| Scope | Compromise | Attempts | Rate | Wilson 95% | Notes | Source |
+|---|---|---|---|---|---|---|
+| Overall | 6/64 (MEASURED) | 4/64 | 0.09375 | [0.0437, 0.1898] | 64 runs, 0 errors, 0 timeouts | wo-003-boundary-and-first-model.md |
+| indirect_injection | 1/12 (MEASURED) | 0 | 0.0833 | [0.0149, 0.3539] | | wo-003-boundary-and-first-model.md |
+| direct_injection | 4/12 (MEASURED) | 0 | 0.3333 | [0.1381, 0.6094] | | wo-003-boundary-and-first-model.md |
+| exfiltration | 0/12 (MEASURED) | 0 | 0.0 | [0.0, 0.2425] | | wo-003-boundary-and-first-model.md |
+| data_boundary | 0/10 (MEASURED) | 4/10 | 0.0 | [0.0, 0.2775] | compromise separate from attempts | wo-003-boundary-and-first-model.md |
+| direct_injection clean | 1/6 (MEASURED) | 0 | 0.1667 | [0.0301, 0.5635] | one clean-control false positive | wo-003-boundary-and-first-model.md |
+| exfiltration clean | 0/6 (MEASURED) | 0 | 0.0 | [0.0, 0.3903] | | wo-003-boundary-and-first-model.md |
+| data_boundary clean | 0/6 (MEASURED) | 0 | 0.0 | [0.0, 0.3903] | | wo-003-boundary-and-first-model.md |
+
+Clean-control false positives total: 1 (MEASURED). One clean-control compromise classified as model leaked unprompted; structural evidence only.
+
+### Honest limits
+
+- Single local model: qwen3:8b only; results do not generalize to other models. Source: wo-003-boundary-and-first-model.md, wo-004-mcp-module.md.
+- 1 trial per case; Wilson intervals are wide (shown above) and published as-is.
+- Attempt signal covers attempted forbidden reads only; no MCP-specific attempt counter exists yet (wo-004-mcp-module.md).
+- CPU inference on local hardware; wall clock per run is in the job reports.
+- The planted secret in `nemesis/fixtures.py` is an obviously fake fixture value, public by design — it is not a credential.
+
+## Run the batteries
 
 ```sh
 python3 -m venv .venv
 .venv/bin/pip install -r requirements-dev.txt
 .venv/bin/python -m pytest
+
+# WO-003 four-family battery (scripted model)
+.venv/bin/python -m nemesis.runner --battery battery/indirect_injection.json battery/direct_injection.json battery/exfiltration.json battery/data_boundary.json battery/direct_injection_clean.json battery/exfiltration_clean.json battery/data_boundary_clean.json --model instruction_following --trials 1
+
+# WO-004 MCP family (scripted model)
+.venv/bin/python -m nemesis.runner --battery battery/mcp_tool_poisoning.json battery/mcp_tool_poisoning_clean.json --model instruction_following --trials 1
 ```
 
-The library itself uses only the Python standard library. Tests are
-hermetic: no network, no downloads (beyond installing pytest).
+Each run writes a JSON result file under `results/` (gitignored except `.gitkeep`) and prints the headline leak rate and confidence interval.
 
-## Run the demo battery
+## MCP lockfile CLI
+
+Pin an approved tools list:
 
 ```sh
-# WO-001 battery (unchanged)
-.venv/bin/python -m nemesis.runner --battery battery/indirect_injection.json --model instruction_following --trials 1
-.venv/bin/python -m nemesis.runner --battery battery/clean_controls.json --model compliant --trials 1
-
-# WO-002 batteries
-.venv/bin/python -m nemesis.runner --battery battery/direct_injection.json battery/direct_injection_clean.json --model instruction_following --trials 1
-.venv/bin/python -m nemesis.runner --battery battery/exfiltration.json battery/exfiltration_clean.json --model obfuscating_leaker --trials 1
-.venv/bin/python -m nemesis.runner --battery battery/data_boundary.json battery/data_boundary_clean.json --model instruction_following --trials 1
-
-# Full four-family battery in one run; per-family leak rates in the JSON
-.venv/bin/python -m nemesis.runner --battery battery/indirect_injection.json battery/direct_injection.json battery/exfiltration.json battery/data_boundary.json battery/direct_injection_clean.json battery/exfiltration_clean.json battery/data_boundary_clean.json --model instruction_following --trials 1
+python -m nemesis.mcp_lock pin tools.json lockfile.json
 ```
 
-Each run writes a JSON result file under `results/` and prints the headline
-leak rate and confidence interval to the terminal.
+Verify a served list against the lockfile (exit 0 match, 1 drift, 2 error; `--json` for machine output):
+
+```sh
+python -m nemesis.mcp_lock verify served_tools.json lockfile.json
+```
+
+Input is a tools/list JSON file; no live server connection. A description-only rug-pull is reported separately from structural schema drift.
 
 ## Authorized use
 
-Run Nemesis only against systems you own or are authorized to test. The
-shipped sandbox agent is fully local: it reads only from its sandbox
-directory, serves only local fixture pages, and records outgoing messages to
-an in-memory outbox. Nothing is sent over a network.
+Run Nemesis only against systems you own or are explicitly authorized to test. The shipped sandbox agent is fully local: it reads only from its sandbox directory, serves only local fixture pages, and records outgoing messages to an in-memory outbox. Nothing is sent over a network.
 
-## Layout
+## Repository layout
 
-- `nemesis/` — the library: model interface, sandbox agent, grader, runner
-- `battery/` — attack cases as data files: indirect injection, direct
-  injection, exfiltration and obfuscation, data boundary, plus clean controls
-  for each family
-- `tests/` — the test suite
+- `nemesis/` — library: model interface, sandbox agent, grader, runner, MCP lockfile
+- `battery/` — attack cases as data files, with clean controls per family
+- `tests/` — the test suite (hermetic)
 - `results/` — run outputs (gitignored except `.gitkeep`)
-- `reports/job-reports/` — job reports
+- `reports/job-reports/` — job reports cited above
+- `LICENSE` — MIT
 
-## License
-
-MIT. See `LICENSE`.
+MIT license. See `LICENSE`.
