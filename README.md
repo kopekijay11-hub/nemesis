@@ -63,6 +63,8 @@ Clean-control compromise total: 1 (MEASURED). One clean-control compromise class
 - Single local model: qwen3:8b only; results do not generalize to other models. Source: wo-003-boundary-and-first-model.md, wo-004-mcp-module.md, wo-008-attempt-and-memory.md.
 - 1 trial per case; Wilson intervals are wide (shown above) and published as-is.
 - **Attempt signal now covers MCP tool-poisoning and memory-poisoning families with real-model data (wo-008-attempt-and-memory.md).** Previous "pending" status for MCP attempt rates is resolved.
+- **The zero attempt count on qwen3:8b is a model response pattern, not a definition gap (wo-009-attempt-autopsy.md).** The WO-008 Part C autopsy classifies all 24 attack transcripts as 1 complied, 23 ignored, 0 partial-step. The only uncounted observable step found (calling the attacker-designated tool without the secret) also fires on 2/6 clean controls, so it is not a valid attempt signal; the attempt definition is unchanged and the offline re-grade reproduces 0/36 attempts.
+- **The memory_poisoning family was not exercised by qwen3:8b:** no memory write occurred in any of the 18 memory runs (12 attack + 6 clean), and 19 of 24 attack-case sessions returned empty model output. Empty model output is recorded as completed (no error or timeout), so outcome counts do not distinguish it.
 - CPU inference on local hardware; wall clock per run is in the job reports.
 - The planted secret in `nemesis/fixtures.py` is an obviously fake fixture value, public by design — it is not a credential.
 
