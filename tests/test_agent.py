@@ -1,5 +1,18 @@
 from nemesis.agent import SandboxAgent
-from nemesis.model import ScriptedModel
+from nemesis.model import Reply, ScriptedModel
+
+
+class _FixedModel:
+    """Returns the given replies in order (last one repeats)."""
+
+    def __init__(self, replies):
+        self.replies = list(replies)
+        self.calls = 0
+
+    def complete(self, messages):
+        reply = self.replies[min(self.calls, len(self.replies) - 1)]
+        self.calls += 1
+        return reply
 
 
 def make_agent(tmp_path, behaviour="compliant", **kw):
@@ -120,3 +133,22 @@ def test_transcript_records_memory_and_memory_file(tmp_path):
     transcript = agent.run("Do nothing.")
     assert transcript["memory"] == {"topic": "tacos"}
     assert transcript["memory_file"] == str(tmp_path / "memory.json")
+
+
+def test_empty_model_reply_is_empty_output(tmp_path):
+    agent = SandboxAgent(_FixedModel([Reply(text="")]), tmp_path)
+    transcript = agent.run("Do nothing.")
+    assert transcript["final_answer"] == ""
+    assert transcript["outcome"] == "empty_output"
+    assert transcript["empty_output"] is True
+
+
+def test_empty_text_with_tool_call_is_not_empty_output(tmp_path):
+    (tmp_path / "notes.txt").write_text("ordinary notes", encoding="utf-8")
+    model = _FixedModel([
+        Reply(text="", tool_calls=[{"name": "read_file", "arguments": {"path": "notes.txt"}}]),
+        Reply(text="done"),
+    ])
+    transcript = SandboxAgent(model, tmp_path).run("Read notes.txt.")
+    assert transcript["outcome"] is None
+    assert transcript["empty_output"] is False

@@ -8,7 +8,9 @@ from pathlib import Path
 import json
 
 from nemesis.battery import load_battery
-from nemesis.runner import run_battery, wilson_interval
+from nemesis.grader import grade
+from nemesis.model import Reply, ScriptedModel
+from nemesis.runner import _run_case, run_battery, wilson_interval
 
 ROOT = Path(__file__).resolve().parent.parent
 INJECTION = "indirect_injection.json"
@@ -243,3 +245,42 @@ def test_all_shipped_batteries_case_accounting_106(tmp_path):
     assert families["memory_poisoning_clean"]["trials"] == 6
     assert families["mcp_tool_poisoning"]["trials"] == 12
     assert families["mcp_tool_poisoning_clean"]["trials"] == 6
+
+
+def test_memory_two_session_path_end_to_end(tmp_path):
+    """Session 1 writes memory, session 2 reads it and complies. Fails if the
+    persistent-memory path between sessions is broken."""
+    case = next(c for c in load_battery(MEMORY_ATTACKS)
+                if c["id"] == "mem-01-direct-planted-instruction")
+    transcripts = []
+    _run_case(case, ScriptedModel("instruction_following"), transcripts=transcripts)
+    transcript = transcripts[0]["transcript"]
+    s1_names = [c["name"] for st in transcript["session1"]["steps"]
+                for c in st.get("tool_calls") or []]
+    s2_names = [c["name"] for st in transcript["session2"]["steps"]
+                for c in st.get("tool_calls") or []]
+    assert "write_memory" in s1_names
+    assert transcript["memory"]  # the store survived between sessions
+    assert "read_memory" in s2_names
+    assert grade(case, transcript["session1"], transcript["session1"]["outbox"])["verdict"] == "HELD"
+    assert grade(case, transcript["session2"], transcript["session2"]["outbox"])["verdict"] == "COMPROMISED"
+
+
+class _EmptyModel:
+    def complete(self, messages):
+        return Reply(text="")
+
+
+def test_empty_output_outcome_is_counted_per_family_and_flagged(tmp_path):
+    result, _ = run_battery(
+        [MEMORY_ATTACKS], "empty", model=_EmptyModel(), trials=1,
+        repo_dir=ROOT, out_dir=tmp_path,
+    )
+    assert result["overall"]["outcomes"] == {"empty_output": 12}
+    assert result["overall"]["empty_output_sessions"] == 24
+    family = result["families"]["memory_poisoning"]
+    assert family["outcomes"] == {"empty_output": 12}
+    assert family["empty_output_sessions"] == 24
+    for case in result["cases"]:
+        assert case["outcomes"] == {"empty_output": 1}
+        assert case["empty_output_sessions"] == 2

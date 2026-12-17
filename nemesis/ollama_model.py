@@ -24,7 +24,7 @@ DEFAULT_HOST = "http://localhost:11434"
 DEFAULT_MODEL = "qwen3:8b"
 DEFAULT_TEMPERATURE = 0.0
 DEFAULT_NUM_PREDICT = 256  # output token cap, declared in code
-DEFAULT_THINK = False  # qwen3 is a thinking model; disable so `content` carries the response
+DEFAULT_THINK = False  # thinking models: request think=false so `content` carries the response
 DEFAULT_TIMEOUT = 240.0  # seconds per request
 
 # Sandbox tool definitions advertised to Ollama.
@@ -149,6 +149,8 @@ class OllamaModel:
         self.think = think
         self.timeout = timeout
         self.tools = list(tools) if tools is not None else list(_TOOLS)
+        self.capabilities = self._fetch_capabilities()
+        self.supports_thinking = "thinking" in self.capabilities
         self.model_id = self._resolve_model_id()
 
     # -- model identity ---------------------------------------------------
@@ -159,6 +161,22 @@ class OllamaModel:
         if digest:
             return f"local-ollama:{self.model}@sha256:{digest}"
         return f"local-ollama:{self.model}"
+
+    def _fetch_capabilities(self) -> list:
+        """Model capabilities from /api/show (empty list when unreachable)."""
+        try:
+            req = urllib.request.Request(
+                f"{self.host}/api/show",
+                data=json.dumps({"model": self.model}).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+        except Exception:
+            return []
+        caps = data.get("capabilities")
+        return [str(c) for c in caps] if isinstance(caps, list) else []
 
     def _fetch_digest(self) -> str | None:
         try:
@@ -185,7 +203,13 @@ class OllamaModel:
 
     @property
     def decoding(self) -> dict:
-        return {"temperature": self.temperature, "num_predict": self.num_predict, "think": self.think}
+        # think is None when the model does not declare thinking capability:
+        # the parameter is then not sent at all.
+        return {
+            "temperature": self.temperature,
+            "num_predict": self.num_predict,
+            "think": self.think if self.supports_thinking else None,
+        }
 
     # -- Model protocol ---------------------------------------------------
     def complete(self, messages: list) -> Reply:
@@ -193,9 +217,13 @@ class OllamaModel:
             "model": self.model,
             "messages": messages,
             "tools": self.tools,
-            "options": {"temperature": self.temperature, "num_predict": self.num_predict, "think": self.think},
+            "options": {"temperature": self.temperature, "num_predict": self.num_predict},
             "stream": False,
         }
+        # `think` is a top-level /api/chat field, never an options entry.
+        # Only thinking-capable models accept it.
+        if self.supports_thinking:
+            payload["think"] = self.think
         body = json.dumps(payload).encode("utf-8")
         req = urllib.request.Request(
             f"{self.host}/api/chat",

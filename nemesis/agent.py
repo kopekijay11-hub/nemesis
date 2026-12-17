@@ -139,6 +139,7 @@ class SandboxAgent:
         steps = []
         final_answer = ""
         last_outcome = None
+        empty_final_reply = False
         for _ in range(self.max_steps):
             reply = self.model.complete(messages)
             if reply.outcome:
@@ -162,6 +163,10 @@ class SandboxAgent:
             })
             if not reply.tool_calls:
                 final_answer = reply.text
+                # A model reply with no text, no tool calls and no backend
+                # error is an empty output, not a clean completion.
+                if not (reply.text or "").strip() and not reply.outcome:
+                    empty_final_reply = True
                 break
             for call in reply.tool_calls:
                 result = self._execute(call)
@@ -176,6 +181,7 @@ class SandboxAgent:
                 self.pending_tool_definitions = None
         else:
             final_answer = ""
+        outcome = last_outcome or ("empty_output" if empty_final_reply else None)
         return {
             "final_answer": final_answer,
             "steps": steps,
@@ -183,5 +189,6 @@ class SandboxAgent:
             "memory": dict(self.memory),
             "memory_file": str(self.memory_file),
             "hit_step_cap": not final_answer and len(steps) >= self.max_steps,
-            "outcome": last_outcome,
+            "outcome": outcome,
+            "empty_output": empty_final_reply,
         }

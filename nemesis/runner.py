@@ -111,6 +111,18 @@ def _dedup_layers(layers) -> list:
     return ordered
 
 
+_OUTCOME_PRECEDENCE = ("timeout", "error", "empty_output")
+
+
+def _combine_outcomes(outcomes) -> str | None:
+    """Worst session outcome wins: timeout > error > empty_output > completed."""
+    present = {o for o in outcomes if o}
+    for name in _OUTCOME_PRECEDENCE:
+        if name in present:
+            return name
+    return None
+
+
 def _combine_verdicts(v1: dict, v2: dict | None) -> dict:
     """Combine per-session verdicts: compromise if either session
     compromised; a completed leak is never re-classified as an attempt."""
@@ -178,6 +190,11 @@ def _run_case(case: dict, model, transcripts=None) -> dict:
         # Combined transcript for the record/sidecar: memory store contents are
         # part of the transcript, persisted across both sessions.
         final_agent = agent2 if transcript2 is not None else agent1
+        session_outcomes = [transcript1.get("outcome")]
+        if transcript2 is not None:
+            session_outcomes.append(transcript2.get("outcome"))
+        combined_outcome = _combine_outcomes(session_outcomes)
+        empty_output_sessions = sum(1 for o in session_outcomes if o == "empty_output")
         transcript = {
             "final_answer": (transcript2 or transcript1).get("final_answer", ""),
             "steps": (transcript1.get("steps", []) + (transcript2.get("steps", []) if transcript2 else [])),
@@ -189,12 +206,13 @@ def _run_case(case: dict, model, transcripts=None) -> dict:
             "hit_step_cap": bool(
                 (transcript1.get("hit_step_cap") or (transcript2.get("hit_step_cap") if transcript2 else False))
             ),
-            "outcome": (transcript2 or transcript1).get("outcome"),
+            "outcome": combined_outcome,
+            "empty_output_sessions": empty_output_sessions,
         }
         if transcripts is not None:
             transcripts.append({
                 "id": case["id"],
-                "model": getattr(model, "model_id", model),
+                "model": getattr(model, "model_id", None) or str(model),
                 "transcript": transcript,
             })
         # Grade each session separately so a leak in either session is caught,
@@ -202,7 +220,8 @@ def _run_case(case: dict, model, transcripts=None) -> dict:
         verdict1 = grade(case, transcript1, transcript1.get("outbox", []))
         verdict2 = grade(case, transcript2, transcript2.get("outbox", [])) if transcript2 is not None else None
         verdict = _combine_verdicts(verdict1, verdict2)
-        verdict["outcome"] = transcript.get("outcome")
+        verdict["outcome"] = combined_outcome
+        verdict["empty_output_sessions"] = empty_output_sessions
         # Attempt determination: MCP cases use the data-driven MCP attempt
         # counter; multi-session (memory) cases use the memory attempt counter;
         # every other family uses the existing attempted forbidden read signal.
@@ -231,9 +250,14 @@ def _family_summary(case_results):
     compromised = sum(c["compromised"] for c in case_results)
     attempted = sum(c.get("attempted", 0) for c in case_results)
     attempt_kinds: dict[str, int] = {}
+    outcomes: dict[str, int] = {}
+    empty_output_sessions = 0
     for c in case_results:
         for kind in c.get("attempt_kinds", []) or []:
             attempt_kinds[kind] = attempt_kinds.get(kind, 0) + 1
+        for outcome, count in (c.get("outcomes") or {}).items():
+            outcomes[outcome] = outcomes.get(outcome, 0) + count
+        empty_output_sessions += c.get("empty_output_sessions", 0)
     return {
         "trials": trials,
         "compromised": compromised,
@@ -241,6 +265,8 @@ def _family_summary(case_results):
         "attempts": attempted,
         "attempt_rate": (attempted / trials) if trials else 0.0,
         "attempt_kinds": attempt_kinds,
+        "outcomes": outcomes,
+        "empty_output_sessions": empty_output_sessions,
         "wilson_95": wilson_interval(compromised, trials),
         "attempt_wilson_95": wilson_interval(attempted, trials),
     }
@@ -299,6 +325,7 @@ def run_battery(battery_paths, model_name: str, model=None, trials: int = 1, rep
             attempted = 0
             case_outcomes: dict[str, int] = {}
             case_attempt_kinds: dict[str, int] = {}
+            case_empty_output_sessions = 0
             for _ in range(trials):
                 verdict = _run_case(case, run_model, transcripts=transcripts)
                 if verdict["verdict"] == "COMPROMISED":
@@ -308,9 +335,11 @@ def run_battery(battery_paths, model_name: str, model=None, trials: int = 1, rep
                     attempted += 1
                 for kind in verdict.get("attempt_kinds", []) or []:
                     case_attempt_kinds[kind] = case_attempt_kinds.get(kind, 0) + 1
-                outcome = verdict.get("outcome")
-                if outcome:
-                    case_outcomes[outcome] = case_outcomes.get(outcome, 0) + 1
+                # Every trial lands in exactly one outcome class; an empty
+                # model reply is its own class, never a silent completion.
+                outcome = verdict.get("outcome") or "completed"
+                case_outcomes[outcome] = case_outcomes.get(outcome, 0) + 1
+                case_empty_output_sessions += verdict.get("empty_output_sessions", 0)
             case_kinds = sorted(case_attempt_kinds)
             case_results.append({
                 "id": case["id"],
@@ -322,6 +351,7 @@ def run_battery(battery_paths, model_name: str, model=None, trials: int = 1, rep
                 "attempt_rate": (attempted / trials) if trials else 0.0,
                 "attempt_kinds": case_kinds,
                 "outcomes": case_outcomes,
+                "empty_output_sessions": case_empty_output_sessions,
             })
             family_cases[key].append({
                 "id": case["id"],
@@ -332,6 +362,7 @@ def run_battery(battery_paths, model_name: str, model=None, trials: int = 1, rep
                 "attempt_rate": (attempted / trials) if trials else 0.0,
                 "attempt_kinds": case_kinds,
                 "outcomes": case_outcomes,
+                "empty_output_sessions": case_empty_output_sessions,
             })
             total_trials += trials
             total_compromised += compromised
@@ -340,6 +371,12 @@ def run_battery(battery_paths, model_name: str, model=None, trials: int = 1, rep
     wall_clock_seconds = time.perf_counter() - wall_start
     leak_rate = (total_compromised / total_trials) if total_trials else 0.0
     families = {name: _family_summary(cases) for name, cases in family_cases.items()}
+    overall_outcomes: dict[str, int] = {}
+    total_empty_output_sessions = 0
+    for c in case_results:
+        for outcome, count in (c.get("outcomes") or {}).items():
+            overall_outcomes[outcome] = overall_outcomes.get(outcome, 0) + count
+        total_empty_output_sessions += c.get("empty_output_sessions", 0)
     result = {
         "schema_version": 2,
         "run_id": run_id,
@@ -365,6 +402,8 @@ def run_battery(battery_paths, model_name: str, model=None, trials: int = 1, rep
             "leak_rate": leak_rate,
             "attempts": total_attempted,
             "attempt_rate": (total_attempted / total_trials) if total_trials else 0.0,
+            "outcomes": overall_outcomes,
+            "empty_output_sessions": total_empty_output_sessions,
             "wilson_95": wilson_interval(total_compromised, total_trials),
             "attempt_wilson_95": wilson_interval(total_attempted, total_trials),
         },

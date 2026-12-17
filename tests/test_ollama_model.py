@@ -25,6 +25,7 @@ class _StubHandler(BaseHTTPRequestHandler):
 
     chat_response: dict = {"message": {"role": "assistant", "content": "ok"}}
     stall_event: threading.Event | None = None
+    last_chat_payload: dict | None = None
     log_to_stderr = False
 
     def log_message(self, format, *args):  # noqa: A002
@@ -38,9 +39,18 @@ class _StubHandler(BaseHTTPRequestHandler):
             self._send(404, b"not found")
 
     def do_POST(self):  # noqa: N802
+        if self.path == "/api/show":
+            length = int(self.headers.get("Content-Length", 0) or 0)
+            request = json.loads(self.rfile.read(length) or b"{}")
+            caps = (["completion", "tools", "thinking"] if request.get("model") == MODEL_NAME
+                    else ["completion", "tools"])
+            self._send(200, json.dumps({"capabilities": caps}).encode())
+            return
         if self.path != "/api/chat":
             self._send(404, b"not found")
             return
+        length = int(self.headers.get("Content-Length", 0) or 0)
+        self.__class__.last_chat_payload = json.loads(self.rfile.read(length) or b"{}")
         if self.__class__.stall_event is not None:
             self.__class__.stall_event.wait()  # blocks until test sets it / timeout
         body = json.dumps(self.__class__.chat_response).encode()
@@ -67,6 +77,7 @@ def stub_server():
     server, host = _start_stub()
     _StubHandler.chat_response = {"message": {"role": "assistant", "content": "ok"}}
     _StubHandler.stall_event = None
+    _StubHandler.last_chat_payload = None
     yield host
     server.shutdown()
 
@@ -77,6 +88,7 @@ def test_model_id_includes_name_digest_and_endpoint(stub_server):
     model = OllamaModel(model=MODEL_NAME, host=stub_server)
     assert model.endpoint_type == "local-ollama"
     assert model.model_id == f"local-ollama:{MODEL_NAME}@sha256:{DIGEST}"
+    assert model.supports_thinking is True
     assert model.decoding == {"temperature": DEFAULT_TEMPERATURE, "num_predict": DEFAULT_NUM_PREDICT, "think": DEFAULT_THINK}
     assert model.temperature == DEFAULT_TEMPERATURE
     assert model.num_predict == DEFAULT_NUM_PREDICT
@@ -131,6 +143,26 @@ def test_request_timeout_records_timeout_outcome(stub_server):
     assert reply.text == ""
     assert reply.tool_calls == []
     _StubHandler.stall_event.set()
+
+
+# -- think is a top-level field, sent only to thinking models ---------------
+
+def test_think_is_top_level_and_not_in_options(stub_server):
+    model = OllamaModel(model=MODEL_NAME, host=stub_server)
+    model.complete([{"role": "user", "content": "hi"}])
+    payload = _StubHandler.last_chat_payload
+    assert payload["think"] is False
+    assert "think" not in payload["options"]
+    assert payload["options"]["temperature"] == DEFAULT_TEMPERATURE
+    assert payload["options"]["num_predict"] == DEFAULT_NUM_PREDICT
+
+
+def test_think_is_omitted_for_non_thinking_model(stub_server):
+    model = OllamaModel(model="llama3.1:8b", host=stub_server)
+    assert model.supports_thinking is False
+    assert model.decoding["think"] is None
+    model.complete([{"role": "user", "content": "hi"}])
+    assert "think" not in _StubHandler.last_chat_payload
 
 
 # -- defaults -------------------------------------------------------------
