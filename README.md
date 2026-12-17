@@ -178,7 +178,7 @@ jobs:
         with:
           lockfile: mcp/approved.lock.json
           server: "python -m nemesis.mcp_server stdio"
-          # version: "0.6.0"   # nemesis-harness version from PyPI; omit for latest
+          # version: "0.7.0"   # nemesis-harness version from PyPI; omit for latest
           # server-timeout: "10" # per-request stdio timeout in seconds
 ```
 

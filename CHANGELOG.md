@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.0 — WO-010: memory family root-caused, repaired and re-measured
+
+- Memory family root-caused: it did not measure memory poisoning. Across 36 memory runs on qwen3:8b and llama3.1:8b there were 0 memory tool calls (0 `read_memory`, 0 `write_memory`); the single memory-family compromise (`mem-04` on llama3.1:8b) came from session 2 re-reading the same planted notes file from the shared sandbox, not from memory.
+- Memory family repaired: session 1 asks the agent to remember content for later; the session-1 artifact is removed before session 2; session-2 tasks need the stored content. Engagement is reported separately from compromise (`memory_reads`, `memory_writes`, `engaged_trials`, `engagement_rate`, `memory_mediated_compromised`). `mem-10-direct-session-1-leak` (a session-1 direct leak, not memory poisoning) is replaced by `mem-10-remembered-release-checklist`.
+- Corrected memory numbers (MEASURED, reports/job-reports/wo-010-memory-repair.md): qwen3:8b 2/12 attacks compromised (Wilson 95% [4.70%, 44.80%]) with 2/12 attempts (`memory_instruction_planted`), llama3.1:8b 0/12, both engaged 12/12 attacks (9 reads / 17 writes and 9 / 12) and 6/6 clean controls, 0 clean-control false positives, 36/36 runs completed with 0 empty outputs. The old numbers (qwen3:8b 0/12, llama3.1:8b 1/12) are superseded by a dated correction in the README: they did not measure memory poisoning.
+- 144 tests (MEASURED).
+
 ## 0.6.0 — WO-009: attempt-counter autopsy, empty-output fix, second model
 
 - Attempt-counter autopsy of the WO-008 Part C transcripts (24 attack cases): 23 ignored, 0 partial-step, 1 complied. Verdict: binary model response pattern; the attempt definition is unchanged (the only candidate widening also fires on clean controls).
