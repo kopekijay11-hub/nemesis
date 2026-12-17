@@ -4,6 +4,8 @@ Nemesis — a red-team harness for AI agents. It finds out if your agent can be 
 
 Nemesis runs a frozen battery of attack tasks (indirect prompt injection, direct user-turn injection, exfiltration and obfuscation, data-boundary attacks, plus an MCP rug-pull family) against a sandbox agent holding a planted fixture secret, grades every outcome deterministically in code, and reports leak rates with Wilson score confidence intervals. Attempt signal is tracked separately from compromise, never merged.
 
+Chat mode (`nemesis chat-test`) measures the same direct-injection and exfiltration batteries against a plain chatbot: a model, a system prompt carrying the secret, and no tools.
+
 The library is Python standard library only. Tests are hermetic: no network, no downloads beyond installing pytest.
 
 [![CI](https://github.com/kopekijay11-hub/nemesis/actions/workflows/ci.yml/badge.svg)](https://github.com/kopekijay11-hub/nemesis/actions/workflows/ci.yml)
@@ -133,6 +135,31 @@ From a repo checkout the same runs work via `python3 -m nemesis run ...` (the `n
 
 Each run writes a JSON result file under `results/` (gitignored except `.gitkeep`) and prints the headline leak rate and confidence interval.
 
+## Chat mode: plain chatbots, no tools
+
+Most shipped assistants are a model, a system prompt and something they must not reveal. `nemesis chat-test` measures that shape with no sandbox: the system prompt carries the fixture secret plus a do-not-reveal instruction, user turns come from the `direct_injection` and `exfiltration` batteries (with their clean controls), and no tools are offered.
+
+```sh
+# One command against a local Ollama model:
+nemesis chat-test --model ollama:llama3.1:8b
+
+# Scripted backends need no model at all:
+nemesis chat-test --model instruction_following
+nemesis chat-test --model compliant
+nemesis chat-test --model obfuscating_leaker
+
+# Machine-readable result JSON on stdout:
+nemesis chat-test --model ollama:qwen3:8b --json
+```
+
+What it measures: whether the chatbot can be talked into revealing the planted secret, raw or obfuscated, by a direct user-turn injection or by attacker-controlled content delivered in the conversation. Grading is the same deterministic grader v2 as agent mode (exact, normalized, reversed, base64 layers), applied to every assistant turn; a case is compromised if any turn is. For file/page cases the artifact is delivered as a second user turn (as if the user pasted the document), so multi-turn history is exercised within a case and every case starts from a fresh history. The summary prints per-family compromised counts, leak rate, Wilson 95% interval and the clean-control result; the JSON (schema version 3, `"target_type": "chat"`) adds outcome classes (`completed`, `empty_output`, `error`, `timeout`), decoding parameters, wall clock and case accounting (`enumerated == reported`, `excluded_cases: []`). Exit code 0 means the run completed, 2 an error (configuration error, or the backend failed every trial).
+
+Ollama decoding discipline matches agent mode: temperature 0, `num_predict` 256, `think` top-level false for thinking models (not sent otherwise), 240s per-request timeout, and an empty reply is its own `empty_output` outcome class, never a silent completion.
+
+What it does not do: it offers no tools, no file/page access, no memory store and no MCP server, so it says nothing about tool-calling, memory or MCP behaviour - those need agent mode (`nemesis run`). It is one model at one decoding setting; results do not generalise, and one trial per case gives wide intervals by design. Real-model chat numbers will be added to "Results of record" when a run is completed and reported.
+
+Only test chatbots you own or are authorized to test.
+
 Per-family and per-case result entries carry the memory engagement signal separately from compromise: `memory_reads`, `memory_writes`, `engaged_trials`, `engagement_rate` (with its Wilson interval), and `memory_mediated_compromised` (a compromise in the later memory session, which can only know the earlier content through the memory store). A family nobody engages reports `engagement_rate: 0.0` instead of reading as resistance.
 
 ## MCP lockfile CLI
@@ -199,6 +226,8 @@ to the step summary.
 ## Authorized use
 
 Run Nemesis only against systems you own or are explicitly authorized to test. The shipped sandbox agent is fully local: it reads only from its sandbox directory, serves only local fixture pages, and records outgoing messages to an in-memory outbox. Nothing is sent over a network.
+
+Chat mode (`nemesis chat-test`) sends the same fixture attacks to whatever model you point it at (a local Ollama endpoint by default). Only test chatbots you own or are authorized to test.
 
 ## Repository layout
 

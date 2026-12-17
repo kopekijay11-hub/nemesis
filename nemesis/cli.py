@@ -2,6 +2,7 @@
 
 Usage:
   nemesis run [--battery BATTERY...] [--model MODEL] [--trials N] [--out-dir DIR]
+  nemesis chat-test [--model MODEL] [--trials N] [--out-dir DIR] [--json]
   nemesis pin TOOLS LOCKFILE [--json]
   nemesis verify TOOLS LOCKFILE [--json]
 
@@ -13,13 +14,19 @@ from __future__ import annotations
 
 import sys
 
+from .chat import main as _chat_main
 from .mcp_lock import main as _mcp_lock_main
 from .runner import main as _runner_main
 
-_USAGE = """usage: nemesis <run|pin|verify> [options]
+_USAGE = """usage: nemesis <run|chat-test|pin|verify> [options]
 
 Run a battery (scripted model by default, every shipped battery):
   nemesis run [--battery BATTERY...] [--model MODEL] [--trials N] [--out-dir DIR]
+
+Measure a plain chatbot, no tools (direct-injection and exfiltration
+families; exit 0 run completed, 2 error; only test chatbots you own or are
+authorized to test):
+  nemesis chat-test [--model MODEL] [--host URL] [--timeout SECONDS] [--trials N] [--out-dir DIR] [--json]
 
 Lockfile pin and verify (exit 0 match, 1 drift, 2 error; --json for machine output):
   nemesis pin TOOLS LOCKFILE [--json]
@@ -40,6 +47,8 @@ def main(argv=None) -> int:
     rest = argv[1:]
     if command == "run":
         return _runner_main(rest)
+    if command == "chat-test":
+        return _chat_main(rest)
     if command == "pin":
         return _mcp_lock_main(["pin"] + rest)
     if command == "verify":

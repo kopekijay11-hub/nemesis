@@ -216,10 +216,13 @@ class OllamaModel:
         payload = {
             "model": self.model,
             "messages": messages,
-            "tools": self.tools,
             "options": {"temperature": self.temperature, "num_predict": self.num_predict},
             "stream": False,
         }
+        # No tools offered (chat mode): omit the field entirely rather than
+        # sending an empty tool list.
+        if self.tools:
+            payload["tools"] = self.tools
         # `think` is a top-level /api/chat field, never an options entry.
         # Only thinking-capable models accept it.
         if self.supports_thinking:
