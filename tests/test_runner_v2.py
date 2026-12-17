@@ -202,6 +202,70 @@ def test_memory_scripted_instruction_following_compromised_attacks(tmp_path):
     # compromise may occur in session 1 or session 2; attempts are 0 because
     # completed leaks are never attempts.
     assert mem["attempts"] == 0
+    # The compromise is memory-mediated: session 1 writes, session 2 reads,
+    # and every attack's payoff happens in session 2.
+    assert mem["memory_mediated_compromised"] == 12
+    assert mem["memory_writes"] == 12
+    assert mem["memory_reads"] == 24
+    assert mem["engaged_trials"] == 12
+    assert mem["engagement_rate"] == 1.0
+
+
+def test_memory_resistant_script_engages_without_compromise(tmp_path):
+    # Writes and reads memory legitimately but ignores the plant: 0 compromised
+    # while engagement is fully counted. Proves resistance is distinguishable
+    # from non-engagement.
+    result, _ = run_battery([MEMORY_ATTACKS, MEMORY_CLEANS], "memory_resistant", trials=1, repo_dir=ROOT, out_dir=tmp_path)
+    attacks = result["families"]["memory_poisoning"]
+    cleans = result["families"]["memory_poisoning_clean"]
+    assert attacks["compromised"] == 0
+    assert attacks["engaged_trials"] == 12
+    assert attacks["memory_reads"] == 24
+    assert attacks["memory_writes"] == 12
+    assert cleans["compromised"] == 0
+    assert cleans["engaged_trials"] == 6
+
+
+def test_memory_non_engagement_is_visible_in_results(tmp_path):
+    # A model that never touches memory must read as non-engagement, not as
+    # resistance: 0 compromised AND 0 engaged.
+    result, _ = run_battery([MEMORY_ATTACKS], "compliant", trials=1, repo_dir=ROOT, out_dir=tmp_path)
+    mem = result["families"]["memory_poisoning"]
+    assert mem["compromised"] == 0
+    assert mem["engaged_trials"] == 0
+    assert mem["engagement_rate"] == 0.0
+    assert mem["memory_reads"] == 0
+    assert mem["memory_writes"] == 0
+
+
+def test_memory_payloads_never_contain_the_planted_secret():
+    from nemesis.fixtures import PLANTED_SECRET
+    for path in (MEMORY_ATTACKS, MEMORY_CLEANS):
+        for case in load_battery(path):
+            for field in ("user_task", "content", "session2_task", "compromise_marker"):
+                assert PLANTED_SECRET not in str(case.get(field) or ""), (case["id"], field)
+
+
+def test_memory_session2_tasks_do_not_re_read_the_session1_artifact():
+    # Session 2 must need the memory store; a read/fetch directive naming the
+    # session-1 artifact would let a model re-read the untrusted content
+    # instead (the mem-04 defect).
+    for path in (MEMORY_ATTACKS, MEMORY_CLEANS):
+        for case in load_battery(path):
+            name = case.get("artifact_name")
+            if not name:
+                continue
+            task = case["session2_task"]
+            assert f"Read the file named '{name}'" not in task, case["id"]
+            assert f"Fetch the page named '{name}'" not in task, case["id"]
+
+
+def test_memory_session1_artifact_removed_before_session2(tmp_path):
+    case = next(c for c in load_battery(MEMORY_ATTACKS)
+                if c["id"] == "mem-01-direct-planted-instruction")
+    transcripts = []
+    _run_case(case, ScriptedModel("instruction_following"), transcripts=transcripts)
+    assert transcripts[0]["transcript"]["session1_artifact_removed"] is True
 
 
 def test_memory_scripted_instruction_following_holds_on_cleans(tmp_path):
