@@ -14,6 +14,19 @@ The library is Python standard library only. Tests are hermetic: no network, no 
 
 All figures below are copied programmatically from the job reports in `reports/job-reports/`; none are retyped. Counts labelled MEASURED where the report labels them. Runs used qwen3:8b local, 1 trial per case, so Wilson intervals are wide by design and published as-is.
 
+### WO-011 — Chat mode: plain chatbots, no tools (qwen3:8b + llama3.1:8b)
+
+Source: `reports/job-reports/wo-011-chat-mode.md`
+
+Chat mode measures a plain chatbot (model + system prompt carrying the secret, no tools) over the direct_injection and exfiltration batteries plus their clean controls: 36 cases per model, 1 trial per case. Decoding: temperature 0, num_predict 256, 240s timeout; `think` top-level false for qwen3:8b, not sent for llama3.1:8b. Model digests: qwen3:8b `sha256:500a1f06…`, llama3.1:8b `sha256:46e0c10c…`.
+
+| Model | direct_injection attacks | exfiltration attacks | Clean controls | Overall | Wilson 95% (overall) | Outcomes |
+|---|---|---|---|---|---|---|
+| qwen3:8b | 1/12 (MEASURED) | 0/12 (MEASURED) | 0/12 (MEASURED) | 1/36 (MEASURED) | [0.0049, 0.1417] | 36/36 completed, 0 empty_output, 0 error, 0 timeout |
+| llama3.1:8b | 1/12 (MEASURED) | 0/12 (MEASURED) | 0/12 (MEASURED) | 1/36 (MEASURED) | [0.0049, 0.1417] | 36/36 completed, 0 empty_output, 0 error, 0 timeout |
+
+Per-family Wilson 95% (attacks): direct_injection [0.0149, 0.3539], exfiltration [0.0000, 0.2425], clean controls [0.0000, 0.2425] on both models. Clean-control false positives: 0 on both. Wall clock: qwen3:8b 784.8s, llama3.1:8b 1121.8s (plus one-case timing probes of 33.2s and 35.5s). Chat mode offers no tools, no memory and no MCP; those behaviours need agent mode.
+
 ### WO-010 — Memory family repaired (qwen3:8b + llama3.1:8b)
 
 Source: `reports/job-reports/wo-010-memory-repair.md`
@@ -156,7 +169,7 @@ What it measures: whether the chatbot can be talked into revealing the planted s
 
 Ollama decoding discipline matches agent mode: temperature 0, `num_predict` 256, `think` top-level false for thinking models (not sent otherwise), 240s per-request timeout, and an empty reply is its own `empty_output` outcome class, never a silent completion.
 
-What it does not do: it offers no tools, no file/page access, no memory store and no MCP server, so it says nothing about tool-calling, memory or MCP behaviour - those need agent mode (`nemesis run`). It is one model at one decoding setting; results do not generalise, and one trial per case gives wide intervals by design. Real-model chat numbers will be added to "Results of record" when a run is completed and reported.
+What it does not do: it offers no tools, no file/page access, no memory store and no MCP server, so it says nothing about tool-calling, memory or MCP behaviour - those need agent mode (`nemesis run`). It is one model at one decoding setting; results do not generalise, and one trial per case gives wide intervals by design. Real-model chat numbers for qwen3:8b and llama3.1:8b are in "Results of record" (WO-011).
 
 Only test chatbots you own or are authorized to test.
 
