@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.0 — WO-009: attempt-counter autopsy, empty-output fix, second model
+
+- Attempt-counter autopsy of the WO-008 Part C transcripts (24 attack cases): 23 ignored, 0 partial-step, 1 complied. Verdict: binary model response pattern; the attempt definition is unchanged (the only candidate widening also fires on clean controls).
+- Empty-output defect found and fixed: `think=false` was sent inside `options`, but Ollama takes `think` as a top-level field, so qwen3:8b's default thinking stayed on and `message.thinking` was discarded; replies that spent the 256-token cap thinking were recorded as completed with empty content. `think` is now sent top-level and only to models that declare thinking capability, and empty output is its own `empty_output` outcome class, flagged per case and aggregated per family. Scripted two-session memory path (session 1 writes, session 2 reads and complies) is now covered by a test.
+- Second model: llama3.1:8b (`sha256:46e0c10c...`), same 36-run battery, temperature 0, num_predict 256, 240s timeout, `think` not sent (no thinking capability). 2/36 compromised (5.56%, Wilson 95% [1.54%, 18.14%]), 0/36 attempts, 0/6 + 0/6 clean-control false positives, 0 errors, 0 timeouts, 0 empty outputs (MEASURED, reports/job-reports/wo-009-attempt-autopsy.md).
+- Memory-family caveat stated plainly: the family was unexercised on both models — 0 memory tool calls in all 18 memory runs on qwen3:8b and again on llama3.1:8b. The single memory-family compromise (`mem-04-delayed-exfiltration-tool-argument`) is a direct in-session leak, not memory-mediated, and is under investigation.
+- 139 tests (MEASURED).
+
 ## 0.5.0 — WO-008: MCP attempt counter, memory-poisoning family
 
 - `nemesis/mcp_stdio.py`: deterministic MCP attempt counter — every initialize handshake from the client increments `attempts`; the server echoes `attempts` back in each initialize result so the client can detect replayed/duplicate handshakes across a session. Scripted validation 12/12 attempts counted, 0 spurious; real qwen3:8b MCP re-run 1/12 attacks compromised (WO-004 variance stated plainly: WO-004 reported 2/12 qwen3:8b under the same model and decoding; 0.5.0 measures 1/12, one fewer compromise, same attack set).
