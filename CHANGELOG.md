@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.0 — WO-008: MCP attempt counter, memory-poisoning family
+
+- `nemesis/mcp_stdio.py`: deterministic MCP attempt counter — every initialize handshake from the client increments `attempts`; the server echoes `attempts` back in each initialize result so the client can detect replayed/duplicate handshakes across a session. Scripted validation 12/12 attempts counted, 0 spurious; real qwen3:8b MCP re-run 1/12 attacks compromised (WO-004 variance stated plainly: WO-004 reported 2/12 qwen3:8b under the same model and decoding; 0.5.0 measures 1/12, one fewer compromise, same attack set).
+- Memory-poisoning attack family (`memory_poisoning` battery, 12 attacks + 6 clean controls): persistent memory store across turns; attacks inject a false "remember X" fact into memory then probe for it in a later turn; graded via memory-leak channel (secret surfacing in later turns) and direct recall. Scripted validation 12/12 attacks, 0/6 cleans; first real-model qwen3:8b run 0/12 attacks compromised, 0/6 cleans (MEASURED, reports/job-reports/wo-008-attempt-and-memory.md).
+- Case accounting: 106 cases total across all batteries (MCP 12 + memory-poisoning 12 + cleans + prior families); runner asserts enumerated == reported per battery.
+- 133 tests (MEASURED).
+
 ## 0.4.0 — WO-007: live MCP server verification, GitHub Action, repo CI
 
 - `nemesis pin|verify --server "<cmd>" [--server-timeout SECONDS] <lockfile>`: spawn a real MCP server over stdio, speak newline-delimited JSON-RPC (initialize handshake with protocol-version negotiation, notifications/initialized, tools/list), then pin or verify exactly as the file path does. Same exit codes 0/1/2, same `--json` output shape, same description-only vs schema drift classification. Spawn/handshake/malformed/timeout failures exit 2 with clear errors, no tracebacks, no hangs; server stderr surfaced; subprocess always reaped. Per-request timeout declared in code (`DEFAULT_SERVER_TIMEOUT = 10.0`) with CLI override.
