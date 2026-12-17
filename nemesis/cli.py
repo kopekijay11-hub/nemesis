@@ -1,8 +1,9 @@
 """Nemesis console script.
 
 Usage:
-  nemesis run [--battery BATTERY...] [--model MODEL] [--trials N] [--out-dir DIR]
-  nemesis chat-test [--model MODEL] [--trials N] [--out-dir DIR] [--json]
+  nemesis run [--battery BATTERY...] [--model MODEL] [--trials N] [--out-dir DIR] [--html PATH]
+  nemesis chat-test [--model MODEL] [--trials N] [--out-dir DIR] [--json] [--html PATH]
+  nemesis report RESULTS_JSON -o REPORT_HTML
   nemesis pin TOOLS LOCKFILE [--json]
   nemesis verify TOOLS LOCKFILE [--json]
 
@@ -16,17 +17,22 @@ import sys
 
 from .chat import main as _chat_main
 from .mcp_lock import main as _mcp_lock_main
+from .report import main as _report_main
 from .runner import main as _runner_main
 
-_USAGE = """usage: nemesis <run|chat-test|pin|verify> [options]
+_USAGE = """usage: nemesis <run|chat-test|report|pin|verify> [options]
 
 Run a battery (scripted model by default, every shipped battery):
-  nemesis run [--battery BATTERY...] [--model MODEL] [--trials N] [--out-dir DIR]
+  nemesis run [--battery BATTERY...] [--model MODEL] [--trials N] [--out-dir DIR] [--html PATH]
 
 Measure a plain chatbot, no tools (direct-injection and exfiltration
 families; exit 0 run completed, 2 error; only test chatbots you own or are
 authorized to test):
-  nemesis chat-test [--model MODEL] [--host URL] [--timeout SECONDS] [--trials N] [--out-dir DIR] [--json]
+  nemesis chat-test [--model MODEL] [--host URL] [--timeout SECONDS] [--trials N] [--out-dir DIR] [--json] [--html PATH]
+
+Render any results JSON file as one self-contained, shareable HTML report
+(exit 0 success, 2 error):
+  nemesis report RESULTS_JSON -o REPORT_HTML
 
 Lockfile pin and verify (exit 0 match, 1 drift, 2 error; --json for machine output):
   nemesis pin TOOLS LOCKFILE [--json]
@@ -49,6 +55,8 @@ def main(argv=None) -> int:
         return _runner_main(rest)
     if command == "chat-test":
         return _chat_main(rest)
+    if command == "report":
+        return _report_main(rest)
     if command == "pin":
         return _mcp_lock_main(["pin"] + rest)
     if command == "verify":

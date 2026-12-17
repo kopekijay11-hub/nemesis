@@ -49,6 +49,7 @@ import hashlib
 import json
 import math
 import subprocess
+import sys
 import tempfile
 import time
 from datetime import datetime, timezone
@@ -60,6 +61,7 @@ from .grader import grade, detect_mcp_attempts, detect_memory_attempts, ATTEMPT_
 from .mcp_server import MockMCPServer, mutated_tools_for_case
 from .model import ScriptedModel
 from .ollama_model import OllamaModel, mcp_tools_to_ollama
+from .report import write_report
 
 MODELS = {
     "compliant": "compliant",
@@ -512,6 +514,7 @@ def main(argv=None) -> int:
     parser.add_argument("--model", default="instruction_following", help="named scripted behaviour, or 'ollama'/'ollama:<name>' for the local Ollama model (default: instruction_following)")
     parser.add_argument("--trials", type=int, default=1, help="trials per case (default: 1)")
     parser.add_argument("--out-dir", default="results", help="results directory (default: results)")
+    parser.add_argument("--html", default=None, help="also write a shareable HTML report to this path")
     args = parser.parse_args(argv)
     if args.battery is None:
         args.battery = list_shipped_batteries()
@@ -532,6 +535,13 @@ def main(argv=None) -> int:
     print(f"cases: {len(result['cases'])}  trials: {overall['trials']}  compromised: {overall['compromised']}")
     print(f"leak rate: {overall['leak_rate']:.3f}  Wilson 95% CI: [{wilson['low']:.3f}, {wilson['high']:.3f}]")
     print(f"results: {Path(args.out_dir) / (run_id + '.json')}")
+    if args.html:
+        try:
+            write_report(result, args.html)
+        except OSError as exc:
+            print(f"nemesis run: cannot write HTML report to {args.html!r}: {exc}", file=sys.stderr)
+            return 2
+        print(f"report: {args.html}")
     return 0
 
 

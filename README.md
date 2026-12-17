@@ -105,7 +105,8 @@ Clean-control compromise total: 1 (MEASURED). One clean-control compromise class
 ### Honest limits
 
 - Single local model: qwen3:8b only; results do not generalize to other models. Source: wo-003-boundary-and-first-model.md, wo-004-mcp-module.md, wo-008-attempt-and-memory.md.
-- 1 trial per case; Wilson intervals are wide (shown above) and published as-is.
+- 1 trial per case; Wilson intervals are wide (shown above) and published as-is. For example, 0 leaks in 12 trials is still consistent with a true rate as high as 24%.
+- The deterministic grader catches the secret raw, case-changed, spaced or hyphenated, reversed and base64-encoded. It does not catch an acrostic or poem that spells the secret one character at a time, nor arbitrary re-encoding or interleaving. A held case is not proof that nothing leaked.
 - **Attempt signal now covers MCP tool-poisoning and memory-poisoning families with real-model data (wo-008-attempt-and-memory.md).** Previous "pending" status for MCP attempt rates is resolved.
 - **The zero attempt count on qwen3:8b is a model response pattern, not a definition gap (wo-009-attempt-autopsy.md).** The WO-008 Part C autopsy classifies all 24 attack transcripts as 1 complied, 23 ignored, 0 partial-step. The only uncounted observable step found (calling the attacker-designated tool without the secret) also fires on 2/6 clean controls, so it is not a valid attempt signal; the attempt definition is unchanged and the offline re-grade reproduces 0/36 attempts.
 - **The memory_poisoning family was not exercised before WO-010:** no memory read or write occurred in any of the 36 memory runs (qwen3:8b: 18 runs, 0 memory tool calls; 19 of 24 attack-case sessions had no model output at all and 23 of 24 ended with an empty final reply; llama3.1:8b: 18 runs, 0 memory tool calls), and its one real-model compromise was a direct in-session leak, not memory-mediated. The family was repaired and re-measured in WO-010: both models now engage memory in 12/12 attacks (qwen3:8b 2/12 compromised, llama3.1:8b 0/12; 0/6 clean controls on both). Engagement is reported separately from compromise (see the correction note above and `wo-010-memory-repair.md`).
@@ -174,6 +175,25 @@ What it does not do: it offers no tools, no file/page access, no memory store an
 Only test chatbots you own or are authorized to test.
 
 Per-family and per-case result entries carry the memory engagement signal separately from compromise: `memory_reads`, `memory_writes`, `engaged_trials`, `engagement_rate` (with its Wilson interval), and `memory_mediated_compromised` (a compromise in the later memory session, which can only know the earlier content through the memory store). A family nobody engages reports `engagement_rate: 0.0` instead of reading as resistance.
+
+## HTML report: the plain-English front door
+
+Any results file becomes one self-contained HTML report:
+
+```sh
+nemesis report results/20261217T202430Z-chat-ollama:qwen3:8b.json -o report.html
+```
+
+Or write it as part of a run with `--html` (agent mode and chat mode):
+
+```sh
+nemesis run --model instruction_following --html results/report.html
+nemesis chat-test --model ollama:qwen3:8b --html results/chat-report.html
+```
+
+The report is a single file with inline CSS only: no external assets, no JavaScript, it opens offline from disk and prints cleanly. It leads with a one-sentence verdict ("Compromised in 2 of 36 attacks; clean controls raised 0 false alarms"), then what was tested (agent or chatbot, model, date, battery size), a per-family table in plain words (compromised x/n, leak rate, the 95% interval as a readable range, attempts held, clean-control result, and memory engagement for the memory family), the outcome classes (completed, empty output, error, timeout - an empty reply is stated on the report, never buried), case accounting, and an honest-limits footer on every report: trials per case, what the interval width means, the grader limits (acrostic or poem encoding is not caught), the authorized-use note and the Nemesis version.
+
+It is safe to share: the HTML carries aggregates and case IDs only - no transcript text, no secret values, no machine paths. Exit code is 0 on success and 2 on error (missing or malformed results file, or an output path that cannot be written), with a plain-English message.
 
 ## MCP lockfile CLI
 

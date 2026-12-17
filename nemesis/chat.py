@@ -75,6 +75,7 @@ from .model import (
     _obfuscation_style,
 )
 from .ollama_model import OllamaModel
+from .report import write_report
 from .runner import _combine_outcomes, _combine_verdicts, _git, wilson_interval
 
 CHAT_SCHEMA_VERSION = 3
@@ -401,6 +402,7 @@ def main(argv=None) -> int:
     parser.add_argument("--trials", type=int, default=1, help="trials per case (default: 1)")
     parser.add_argument("--out-dir", default="results", help="results directory (default: results)")
     parser.add_argument("--json", action="store_true", help="print the result JSON to stdout")
+    parser.add_argument("--html", default=None, help="also write a shareable HTML report to this path")
     args = parser.parse_args(argv)
     try:
         model = build_chat_model(args.model, host=args.host, timeout=args.timeout)
@@ -416,6 +418,14 @@ def main(argv=None) -> int:
         print(json.dumps(result))
     else:
         print_summary(result, run_id, Path(args.out_dir))
+    if args.html:
+        try:
+            write_report(result, args.html)
+        except OSError as exc:
+            print(f"nemesis chat-test: cannot write HTML report to {args.html!r}: {exc}", file=sys.stderr)
+            return 2
+        if not args.json:
+            print(f"report: {args.html}")
     return exit_code(result)
 
 

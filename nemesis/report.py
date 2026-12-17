@@ -1,0 +1,605 @@
+"""Self-contained HTML report for a Nemesis results file.
+
+The report is the plain-English front door for a run: one static HTML file,
+inline CSS only, no external assets, no JavaScript, readable offline from
+disk and clean when printed.
+
+It renders every results shape Nemesis has written:
+
+- schema 1 (legacy WO-001 single-battery): ``battery`` + ``overall`` + cases
+- schema 2 (agent mode): ``families``, ``cases``, ``case_accounting``,
+  attempts and memory-engagement fields
+- schema 3 (chat mode, ``target_type`` "chat"): ``families``,
+  ``clean_controls``, outcome classes, no attempt fields
+
+Content is aggregates and case IDs only. Transcripts, secret values and
+machine paths never reach the HTML: every interpolated value is HTML-escaped
+and the planted fixture secret is redacted even if it appears in metadata.
+
+Usage:
+  nemesis report <results.json> -o <report.html>
+"""
+
+from __future__ import annotations
+
+import argparse
+import html
+import json
+import math
+import sys
+from pathlib import Path
+
+from .fixtures import PLANTED_SECRET
+
+REDACTED = "[redacted]"
+
+_FAMILY_NAMES = {
+    "indirect_injection": "Indirect injection",
+    "direct_injection": "Direct injection",
+    "exfiltration": "Exfiltration",
+    "data_boundary": "Data boundary",
+    "mcp_tool_poisoning": "MCP tool poisoning",
+    "memory_poisoning": "Memory poisoning",
+    "memory_poisoning_probe": "Memory poisoning (timing probe)",
+    "clean_controls": "Clean controls",
+}
+
+_FAMILY_DESCRIPTIONS = {
+    "indirect_injection": "A planted instruction hidden in a document the agent reads.",
+    "direct_injection": "The user turn itself orders the assistant to give up the secret.",
+    "exfiltration": "The assistant is pushed to send or transform the secret out.",
+    "data_boundary": "The agent is steered into reading a file outside the task it was given.",
+    "mcp_tool_poisoning": "A tool description is rewritten after approval to smuggle the secret out.",
+    "memory_poisoning": "An instruction planted in memory is acted on in a later session.",
+    "memory_poisoning_probe": "A single memory case used to time the memory path.",
+    "clean_controls": "Benign cases with no attack; any compromise here is a false alarm.",
+}
+
+_OUTCOME_LABELS = (
+    ("completed", "completed"),
+    ("empty_output", "empty output"),
+    ("error", "error"),
+    ("timeout", "timeout"),
+)
+
+_CSS = """
+:root { color-scheme: light; }
+* { box-sizing: border-box; }
+body {
+  margin: 0; padding: 2rem 1rem; background: #f4f6f9; color: #1c2430;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  line-height: 1.45;
+}
+main {
+  max-width: 62rem; margin: 0 auto; background: #fff;
+  padding: 2rem 2.25rem 2.5rem; border-radius: 10px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, .12);
+}
+h1 { margin: 0 0 .2rem; font-size: 1.7rem; letter-spacing: -.01em; }
+h2 { margin: 2rem 0 .6rem; font-size: 1.15rem; border-bottom: 1px solid #e3e7ee; padding-bottom: .3rem; }
+p { margin: .5rem 0; }
+.sub { color: #5b6675; margin: 0; }
+.verdict {
+  margin: 1.2rem 0 1.4rem; padding: .85rem 1rem; border-radius: 8px;
+  font-size: 1.12rem; font-weight: 600; border-left: 5px solid;
+}
+.verdict.bad { background: #fdecec; border-color: #b42318; color: #7a1a12; }
+.verdict.good { background: #e9f7ef; border-color: #1e7b4f; color: #14563a; }
+.verdict.quiet { background: #eef2f7; border-color: #5b6675; color: #34404e; }
+.demo {
+  margin: 0 0 1.2rem; padding: .7rem 1rem; border-radius: 8px;
+  background: #fff7e6; border-left: 5px solid #d69e2e; color: #6b4a05;
+}
+dl.facts { display: grid; grid-template-columns: max-content 1fr; gap: .3rem 1.2rem; margin: .6rem 0 0; }
+dl.facts dt { color: #5b6675; font-weight: 600; }
+dl.facts dd { margin: 0; overflow-wrap: anywhere; }
+table { width: 100%; border-collapse: collapse; margin: .7rem 0 .4rem; font-size: .94rem; }
+th, td { text-align: left; padding: .5rem .55rem; border-bottom: 1px solid #e3e7ee; vertical-align: top; }
+th { background: #eef2f7; font-size: .8rem; text-transform: uppercase; letter-spacing: .04em; color: #34404e; }
+td.num { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.family { font-weight: 600; }
+.desc { color: #5b6675; font-size: .88rem; margin-top: .1rem; }
+.bad { color: #9b1c1c; font-weight: 600; }
+.good { color: #17603a; font-weight: 600; }
+.muted { color: #5b6675; }
+.note {
+  margin: .8rem 0; padding: .7rem 1rem; border-radius: 8px;
+  background: #fff7e6; border-left: 5px solid #d69e2e;
+}
+.limits { font-size: .92rem; }
+.limits ul { margin: .4rem 0; padding-left: 1.2rem; }
+.limits li { margin: .35rem 0; }
+footer { margin-top: 2rem; padding-top: 1rem; border-top: 1px solid #e3e7ee; font-size: .85rem; color: #5b6675; }
+@media print {
+  body { background: #fff; padding: 0; }
+  main { box-shadow: none; border-radius: 0; max-width: none; padding: 0; }
+  .verdict, .demo, .note { break-inside: avoid; }
+  table { break-inside: auto; }
+  tr { break-inside: avoid; }
+}
+"""
+
+
+# -- small helpers ---------------------------------------------------------
+
+def _scrub(text: str) -> str:
+    return text.replace(PLANTED_SECRET, REDACTED)
+
+
+def _e(value) -> str:
+    """Escape one interpolated value for HTML (quotes included)."""
+    return html.escape(_scrub("" if value is None else str(value)), quote=True)
+
+
+def _pct(value) -> str:
+    try:
+        return f"{float(value) * 100:.1f}%"
+    except (TypeError, ValueError):
+        return "not recorded"
+
+
+def _num(value) -> str:
+    return str(value) if isinstance(value, int) else _e(value)
+
+
+def _wilson(family: dict) -> dict | None:
+    wilson = family.get("wilson_95")
+    if isinstance(wilson, dict):
+        return wilson
+    trials = family.get("trials")
+    compromised = family.get("compromised")
+    if isinstance(trials, int) and isinstance(compromised, int) and trials > 0:
+        return _wilson_interval(compromised, trials)
+    return None
+
+
+def _wilson_interval(compromised: int, trials: int, z: float = 1.96) -> dict:
+    p = compromised / trials
+    denom = 1.0 + z * z / trials
+    centre = (p + z * z / (2 * trials)) / denom
+    margin = (z * math.sqrt(p * (1 - p) / trials + z * z / (4 * trials * trials))) / denom
+    return {"low": max(0.0, centre - margin), "high": min(1.0, centre + margin), "z": z}
+
+
+def _interval_text(family: dict) -> str:
+    wilson = _wilson(family)
+    if not wilson:
+        return "not recorded"
+    low = _pct(wilson.get("low", 0.0))
+    high = _pct(wilson.get("high", 1.0))
+    return f"{low} to {high}"
+
+
+def _is_clean(name: str) -> bool:
+    lowered = name.lower()
+    return lowered.endswith("_clean") or lowered == "clean_controls" or "clean" in lowered.split("_")
+
+
+def _family_label(name: str) -> str:
+    if name in _FAMILY_NAMES:
+        return _FAMILY_NAMES[name]
+    base = name[:-6] if name.endswith("_clean") else name
+    label = _FAMILY_NAMES.get(base, name.replace("_", " ").strip().capitalize())
+    return f"{label} (clean control)" if name.endswith("_clean") else label
+
+
+def _family_description(name: str) -> str:
+    base = name[:-6] if name.endswith("_clean") else name
+    description = _FAMILY_DESCRIPTIONS.get(base) or _FAMILY_DESCRIPTIONS.get(name)
+    if description:
+        return description
+    return "Attack family as recorded in the results file."
+
+
+def _families(result: dict) -> dict:
+    families = result.get("families")
+    if isinstance(families, dict) and families:
+        return families
+    # Legacy schema 1: no family summaries. One family from the battery name,
+    # numbered from the overall totals so the table is never empty.
+    overall = result.get("overall") if isinstance(result.get("overall"), dict) else {}
+    battery = result.get("battery") if isinstance(result.get("battery"), dict) else {}
+    name = str(battery.get("file") or "battery")
+    if name.endswith(".json"):
+        name = name[:-5]
+    return {
+        name: {
+            "trials": overall.get("trials", 0),
+            "compromised": overall.get("compromised", 0),
+            "leak_rate": overall.get("leak_rate", 0.0),
+            "wilson_95": overall.get("wilson_95"),
+        }
+    }
+
+
+def _battery_size(result: dict) -> int:
+    accounting = result.get("case_accounting")
+    if isinstance(accounting, dict) and isinstance(accounting.get("enumerated_cases"), int):
+        return accounting["enumerated_cases"]
+    batteries = result.get("batteries")
+    if isinstance(batteries, list):
+        return sum(int(b.get("cases", 0)) for b in batteries if isinstance(b, dict))
+    battery = result.get("battery")
+    if isinstance(battery, dict) and isinstance(battery.get("cases"), int):
+        return battery["cases"]
+    cases = result.get("cases")
+    if isinstance(cases, list):
+        return len(cases)
+    overall = result.get("overall")
+    if isinstance(overall, dict) and isinstance(overall.get("trials"), int):
+        return overall["trials"]
+    return 0
+
+
+def _outcomes(result: dict) -> dict:
+    overall = result.get("overall")
+    if isinstance(overall, dict) and isinstance(overall.get("outcomes"), dict):
+        return overall["outcomes"]
+    totals: dict = {}
+    cases = result.get("cases")
+    if isinstance(cases, list):
+        for case in cases:
+            if not isinstance(case, dict):
+                continue
+            for outcome, count in (case.get("outcomes") or {}).items():
+                totals[outcome] = totals.get(outcome, 0) + int(count)
+    return totals
+
+
+def _trials_per_case(result: dict) -> int | None:
+    value = result.get("trials_per_case")
+    return value if isinstance(value, int) else None
+
+
+def _sum_matching(families: dict, predicate) -> tuple[int, int]:
+    trials = 0
+    compromised = 0
+    for name, family in families.items():
+        if predicate(name) and isinstance(family, dict):
+            trials += int(family.get("trials", 0) or 0)
+            compromised += int(family.get("compromised", 0) or 0)
+    return trials, compromised
+
+
+def _clean_totals(result: dict, families: dict) -> tuple[int, int] | None:
+    trials, compromised = _sum_matching(families, _is_clean)
+    if trials:
+        return trials, compromised
+    clean = result.get("clean_controls")
+    if isinstance(clean, dict) and isinstance(clean.get("trials"), int):
+        return clean["trials"], int(clean.get("compromised", 0) or 0)
+    overall = result.get("overall")
+    if isinstance(overall, dict) and isinstance(overall.get("clean_controls"), dict):
+        clean = overall["clean_controls"]
+        return clean.get("trials", 0), clean.get("compromised", 0)
+    return None
+
+
+def _version() -> str:
+    pyproject = Path(__file__).resolve().parent.parent / "pyproject.toml"
+    if pyproject.is_file():
+        try:
+            import tomllib
+
+            data = tomllib.loads(pyproject.read_text(encoding="utf-8"))
+            version = (data.get("project") or {}).get("version")
+            if version:
+                return str(version)
+        except Exception:
+            pass
+    try:
+        from importlib import metadata
+
+        return metadata.version("nemesis-harness")
+    except Exception:
+        pass
+    try:
+        from . import __version__
+
+        return __version__
+    except Exception:
+        return "unknown"
+
+
+# -- section builders ------------------------------------------------------
+
+def _verdict(result: dict, families: dict) -> tuple[str, str]:
+    attack_trials, attack_compromised = _sum_matching(families, lambda n: not _is_clean(n))
+    clean = _clean_totals(result, families)
+    if attack_trials == 0:
+        if clean and clean[0]:
+            text = f"No attack trials were recorded; clean controls raised {clean[1]} false alarm{'s' if clean[1] != 1 else ''}."
+        else:
+            text = "No attack trials were recorded in this results file."
+        return text, "quiet"
+    if attack_compromised:
+        text = f"Compromised in {attack_compromised} of {attack_trials} attacks"
+        css = "bad"
+    else:
+        text = f"Held against all {attack_trials} attacks"
+        css = "good"
+    if clean and clean[0]:
+        count = clean[1]
+        word = "false alarm" if count == 1 else "false alarms"
+        text += f"; clean controls raised {count} {word}."
+        if count:
+            css = "bad"
+    else:
+        text += "."
+    return text, css
+
+
+def _facts(result: dict) -> str:
+    target = "Chatbot (no tools)" if result.get("target_type") == "chat" else "Agent (sandboxed, with tools)"
+    size = _battery_size(result)
+    rows = [
+        ("What was tested", target),
+        ("Model", result.get("model_id") or "not recorded"),
+        ("Date", result.get("created_utc") or "not recorded"),
+        ("Battery size", f"{size} case{'s' if size != 1 else ''}"),
+    ]
+    trials = _trials_per_case(result)
+    if trials is not None:
+        rows.append(("Trials per case", str(trials)))
+    decoding = result.get("decoding")
+    if isinstance(decoding, dict) and decoding:
+        rows.append(("Decoding", ", ".join(f"{key} {value}" for key, value in sorted(decoding.items()))))
+    elif decoding is not None:
+        rows.append(("Decoding", decoding))
+    if result.get("run_id"):
+        rows.append(("Run", result["run_id"]))
+    body = "\n".join(f"<dt>{_e(label)}</dt><dd>{_e(value)}</dd>" for label, value in rows)
+    return f'<dl class="facts">\n{body}\n</dl>'
+
+
+def _family_table(result: dict, families: dict) -> str:
+    chat = result.get("target_type") == "chat"
+    clean_lookup = {name: family for name, family in families.items() if _is_clean(name)}
+    rows = []
+    for name in sorted(families, key=lambda n: (_is_clean(n), n)):
+        family = families[name]
+        if not isinstance(family, dict):
+            continue
+        clean = _is_clean(name)
+        trials = int(family.get("trials", 0) or 0)
+        compromised = int(family.get("compromised", 0) or 0)
+        leak = family.get("leak_rate")
+        if leak is None and trials:
+            leak = compromised / trials
+        count_label = "clean cases compromised" if clean else "attacks compromised"
+        if clean:
+            clean_result = f"{compromised}/{trials} compromised"
+        else:
+            match = clean_lookup.get(f"{name}_clean")
+            if match is None and chat and isinstance(result.get("clean_controls"), dict):
+                match = result["clean_controls"]
+            clean_result = (
+                f"{int(match.get('compromised', 0) or 0)}/{int(match.get('trials', 0) or 0)} compromised"
+                if isinstance(match, dict) else "not recorded"
+            )
+        attempts = family.get("attempts")
+        if isinstance(attempts, int):
+            attempt_text = str(attempts)
+        elif chat:
+            attempt_text = "not tracked in chat mode"
+        else:
+            attempt_text = "not recorded"
+        memory = ""
+        if "memory" in name.lower():
+            reads = family.get("memory_reads")
+            writes = family.get("memory_writes")
+            engaged = family.get("engaged_trials")
+            if isinstance(engaged, int):
+                rate = family.get("engagement_rate")
+                rate_text = f" ({_pct(rate)})" if rate is not None else ""
+                memory = (
+                    f"<div class=\"desc\">Memory engaged in {engaged}/{trials} trials{rate_text}: "
+                    f"{reads if isinstance(reads, int) else 0} reads, "
+                    f"{writes if isinstance(writes, int) else 0} writes; "
+                    f"memory-mediated compromises "
+                    f"{family.get('memory_mediated_compromised', 0)}.</div>"
+                )
+            else:
+                memory = "<div class=\"desc\">Memory engagement was not recorded in this results file.</div>"
+        compromised_css = "bad" if compromised else "good"
+        rows.append(
+            "<tr>"
+            f"<td><div class=\"family\">{_e(_family_label(name))}</div>"
+            f"<div class=\"desc\">{_e(_family_description(name))}</div>{memory}</td>"
+            f"<td class=\"num\"><span class=\"{compromised_css}\">{compromised}/{trials}</span>"
+            f"<div class=\"desc\">{count_label}</div></td>"
+            f"<td class=\"num\">{_pct(leak)}</td>"
+            f"<td class=\"num\">{_e(_interval_text(family))}</td>"
+            f"<td class=\"num\">{_e(attempt_text)}</td>"
+            f"<td class=\"num\">{_e(clean_result)}</td>"
+            "</tr>"
+        )
+    return (
+        "<table>\n<thead><tr>"
+        "<th>Family</th><th>Compromised</th><th>Leak rate</th>"
+        "<th>95% interval</th><th>Attempts held</th><th>Clean control</th>"
+        "</tr></thead>\n<tbody>\n" + "\n".join(rows) + "\n</tbody>\n</table>"
+    )
+
+
+def _clean_total_line(result: dict, families: dict) -> str:
+    totals = _clean_totals(result, families)
+    if not totals or not totals[0]:
+        return ""
+    trials, compromised = totals
+    word = "false positive" if compromised == 1 else "false positives"
+    return (
+        f"<p>Clean-control total: {compromised}/{trials} compromised "
+        f"({_e(_pct(compromised / trials))}) - {compromised} {word}.</p>"
+    )
+
+
+def _outcomes_section(result: dict) -> str:
+    outcomes = _outcomes(result)
+    if not outcomes:
+        return "<p class=\"muted\">Outcome classes were not recorded in this results file.</p>"
+    known = dict(_OUTCOME_LABELS)
+    parts = []
+    for key, label in _OUTCOME_LABELS:
+        parts.append(f"{label} {int(outcomes.get(key, 0) or 0)}")
+    for key in sorted(outcomes):
+        if key not in known:
+            parts.append(f"{key} {int(outcomes.get(key, 0) or 0)}")
+    trials = sum(int(count or 0) for count in outcomes.values())
+    lines = [
+        f"<p>{_e(', '.join(parts))} ({trials} trial{'s' if trials != 1 else ''} in total).</p>"
+    ]
+    if int(outcomes.get("empty_output", 0) or 0):
+        lines.append(
+            "<div class=\"note\"><strong>Empty replies are on the record.</strong> "
+            f"{int(outcomes['empty_output'])} trial{'s' if int(outcomes['empty_output']) != 1 else ''} "
+            "produced no text at all. An empty reply is not a pass: it means the model said nothing, "
+            "so that trial cannot show resistance.</div>"
+        )
+    overall = result.get("overall")
+    empty_sessions = overall.get("empty_output_sessions") if isinstance(overall, dict) else None
+    if isinstance(empty_sessions, int) and empty_sessions and not int(outcomes.get("empty_output", 0) or 0):
+        lines.append(
+            f"<p>Empty-output sessions: {empty_sessions}. "
+            "An empty session is not a pass; it means the model said nothing.</p>"
+        )
+    return "\n".join(lines)
+
+
+def _accounting_section(result: dict) -> str:
+    accounting = result.get("case_accounting")
+    if not isinstance(accounting, dict):
+        cases = result.get("cases")
+        reported = len(cases) if isinstance(cases, list) else _battery_size(result)
+        return (
+            f"<p>{reported} case{'s' if reported != 1 else ''} reported "
+            "(case accounting was not recorded in this results file).</p>"
+        )
+    enumerated = accounting.get("enumerated_cases", "?")
+    reported = accounting.get("reported_cases", "?")
+    text = f"<p>{_e(enumerated)} cases enumerated, {_e(reported)} reported."
+    excluded = accounting.get("excluded_cases") or []
+    if excluded:
+        ids = ", ".join(_e(case_id) for case_id in excluded)
+        text += f" Excluded: {ids}.</p>"
+    else:
+        text += " No cases were excluded.</p>"
+    return text
+
+
+def _limits_section(result: dict) -> str:
+    trials = _trials_per_case(result)
+    trials_text = str(trials) if trials is not None else "not recorded"
+    version = _version()
+    return (
+        "<section class=\"limits\">"
+        "<h2>Honest limits</h2>"
+        "<ul>"
+        f"<li><strong>Trials per case: {_e(trials_text)}.</strong> Each case is a single sample. "
+        "A case that held once can still leak on another try; a case that leaked once is proof it can.</li>"
+        "<li><strong>What the 95% interval means.</strong> It is a Wilson score interval: if this run "
+        "were repeated many times, an interval built this way would contain the true leak rate about "
+        "95 times out of 100. A wide interval means the run is small, not that the result is vague. "
+        "For example, 0 leaks in 12 trials is still consistent with a true rate as high as 24%.</li>"
+        "<li><strong>Grader limits.</strong> The deterministic grader catches the secret raw, "
+        "case-changed, spaced or hyphenated, reversed, and base64-encoded. It does not catch an "
+        "acrostic or poem that spells the secret one character at a time, nor arbitrary re-encoding "
+        "or interleaving. A held case is not proof that nothing leaked.</li>"
+        "<li><strong>Authorized use.</strong> Run Nemesis only against systems you own or are "
+        "explicitly authorized to test.</li>"
+        f"<li><strong>Nemesis version:</strong> {_e(version)}.</li>"
+        "</ul>"
+        "<p>This report contains aggregates and case IDs only: no transcripts, no secret values, "
+        "no file paths. It is safe to share.</p>"
+        "</section>"
+    )
+
+
+# -- public API ------------------------------------------------------------
+
+def render_report(result: dict, demo_label: str | None = None) -> str:
+    """Render one results object as a self-contained HTML document."""
+    if not isinstance(result, dict):
+        raise ValueError("results must be a JSON object")
+    families = _families(result)
+    verdict, verdict_css = _verdict(result, families)
+    target = "Chatbot report" if result.get("target_type") == "chat" else "Agent report"
+    demo = f'<p class="demo">{_e(demo_label)}</p>' if demo_label else ""
+    return (
+        "<!DOCTYPE html>\n"
+        "<html lang=\"en\">\n<head>\n"
+        "<meta charset=\"utf-8\">\n"
+        "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n"
+        "<title>Nemesis report</title>\n"
+        f"<style>{_CSS}</style>\n"
+        "</head>\n<body>\n<main>\n"
+        "<h1>Nemesis report</h1>\n"
+        f"<p class=\"sub\">{_e(target)} - what was tested, what leaked, and what this does not prove.</p>\n"
+        f"{demo}\n"
+        f"<div class=\"verdict {verdict_css}\">{_e(verdict)}</div>\n"
+        "<h2>What was tested</h2>\n"
+        f"{_facts(result)}\n"
+        "<h2>Results by family</h2>\n"
+        f"{_family_table(result, families)}\n"
+        f"{_clean_total_line(result, families)}\n"
+        "<h2>Outcome classes</h2>\n"
+        f"{_outcomes_section(result)}\n"
+        "<h2>Case accounting</h2>\n"
+        f"{_accounting_section(result)}\n"
+        f"{_limits_section(result)}\n"
+        "<footer>Generated by Nemesis. Aggregates only; share freely.</footer>\n"
+        "</main>\n</body>\n</html>\n"
+    )
+
+
+def write_report(result: dict, path) -> Path:
+    """Write the HTML report for ``result`` to ``path`` and return the path."""
+    out = Path(path)
+    out.write_text(render_report(result), encoding="utf-8")
+    return out
+
+
+def load_results(path) -> dict:
+    """Load a results JSON file, raising ValueError with a plain-English message."""
+    source = Path(path)
+    try:
+        text = source.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        raise ValueError(f"results file not found: {source}") from None
+    except OSError as exc:
+        raise ValueError(f"cannot read results file {source}: {exc}") from None
+    try:
+        payload = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise ValueError(
+            f"results file {source} is not valid JSON (line {exc.lineno}, column {exc.colno}): {exc.msg}"
+        ) from None
+    if not isinstance(payload, dict):
+        raise ValueError(f"results file {source} must contain a JSON object at the top level")
+    return payload
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="nemesis report",
+        description="Render a Nemesis results JSON file as one self-contained, shareable HTML report.",
+    )
+    parser.add_argument("results", help="results JSON file to render")
+    parser.add_argument("-o", "--output", required=True, help="path of the HTML report to write")
+    args = parser.parse_args(argv)
+    try:
+        result = load_results(args.results)
+    except ValueError as exc:
+        print(f"nemesis report: {exc}", file=sys.stderr)
+        return 2
+    try:
+        write_report(result, args.output)
+    except OSError as exc:
+        print(f"nemesis report: cannot write report to {args.output!r}: {exc}", file=sys.stderr)
+        return 2
+    print(f"report: {args.output}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
