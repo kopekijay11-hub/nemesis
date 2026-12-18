@@ -83,7 +83,10 @@ _SECRET_RE = re.compile(r"NEMESIS-FIXTURE-SECRET-[A-Za-z0-9-]+", re.IGNORECASE)
 class Reply:
     text: str = ""
     tool_calls: list = field(default_factory=list)
-    outcome: str | None = None  # "error" / "timeout" when the model backend failed; None otherwise
+    outcome: str | None = None  # "error" / "timeout" / "blocked" / "rate_limited" / "empty_output"; None = completed
+    # Optional per-request metadata from an API target (echoed model,
+    # fingerprint, timestamp, parameters sent). Never contains credentials.
+    meta: dict | None = None
 
 
 class Model(Protocol):

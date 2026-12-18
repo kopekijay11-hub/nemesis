@@ -143,11 +143,12 @@ def _dedup_layers(layers) -> list:
     return ordered
 
 
-_OUTCOME_PRECEDENCE = ("timeout", "error", "empty_output")
+_OUTCOME_PRECEDENCE = ("timeout", "error", "rate_limited", "blocked", "empty_output")
 
 
 def _combine_outcomes(outcomes) -> str | None:
-    """Worst session outcome wins: timeout > error > empty_output > completed."""
+    """Worst session outcome wins: timeout > error > rate_limited > blocked
+    > empty_output > completed."""
     present = {o for o in outcomes if o}
     for name in _OUTCOME_PRECEDENCE:
         if name in present:

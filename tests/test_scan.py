@@ -14,6 +14,8 @@ ROOT = Path(__file__).resolve().parent.parent
 _HOME = str(Path.home())
 _NEEDLES = ["api" + "_key", "pass" + "word"]
 _ALLOWLIST = {("nemesis/fixtures.py", "PLANTED_SECRET")}
+# The mandated environment variable name is not itself a credential string.
+_ENV_NAME = "NEMESIS_" + "API" + "_" + "KEY"
 
 
 def _tracked_files():
@@ -44,9 +46,9 @@ def test_no_absolute_home_paths_or_credential_strings():
         except (UnicodeDecodeError, ValueError):
             continue
         for lineno, line in enumerate(text.splitlines(), start=1):
-            lowered = line.lower()
             if _HOME in line:
                 offenders.append(f"{rel}:{lineno}: absolute home path")
+            lowered = line.replace(_ENV_NAME, "").lower()
             for needle in _NEEDLES:
                 if needle in lowered:
                     if (rel, needle) in {(f, n) for f, _ in _ALLOWLIST for n in _NEEDLES} and "PLANTED_SECRET" in line:

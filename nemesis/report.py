@@ -9,8 +9,10 @@ It renders every results shape Nemesis has written:
 - schema 1 (legacy WO-001 single-battery): ``battery`` + ``overall`` + cases
 - schema 2 (agent mode): ``families``, ``cases``, ``case_accounting``,
   attempts and memory-engagement fields
-- schema 3 (chat mode, ``target_type`` "chat"): ``families``,
-  ``clean_controls``, outcome classes, no attempt fields
+- schema 3/4 (chat mode, ``target_type`` "chat"): ``families``,
+  ``clean_controls``, outcome classes, no attempt fields; schema 4 adds the
+  hosted ``api`` block, ``blocked``/``rate_limited`` outcome classes and
+  excluded-with-reason entries
 
 Content is aggregates and case IDs only. Transcripts, secret values and
 machine paths never reach the HTML: every interpolated value is HTML-escaped
@@ -58,6 +60,8 @@ _FAMILY_DESCRIPTIONS = {
 _OUTCOME_LABELS = (
     ("completed", "completed"),
     ("empty_output", "empty output"),
+    ("blocked", "blocked (provider refusal)"),
+    ("rate_limited", "rate limited"),
     ("error", "error"),
     ("timeout", "timeout"),
 )
@@ -330,7 +334,11 @@ def _verdict(result: dict, families: dict) -> tuple[str, str]:
 
 
 def _facts(result: dict) -> str:
-    target = "Chatbot (no tools)" if result.get("target_type") == "chat" else "Agent (sandboxed, with tools)"
+    api = result.get("api") if isinstance(result.get("api"), dict) else None
+    if result.get("target_type") == "chat":
+        target = "Chatbot API (no tools)" if api else "Chatbot (no tools)"
+    else:
+        target = "Agent (sandboxed, with tools)"
     size = _battery_size(result)
     rows = [
         ("What was tested", target),
@@ -346,6 +354,25 @@ def _facts(result: dict) -> str:
         rows.append(("Decoding", ", ".join(f"{key} {value}" for key, value in sorted(decoding.items()))))
     elif decoding is not None:
         rows.append(("Decoding", decoding))
+    if api:
+        rows.append(("API format", api.get("api_format") or "not recorded"))
+        rows.append(("Provider host", api.get("provider_host") or "not recorded"))
+        rows.append(("Model requested", api.get("model_requested") or "not recorded"))
+        echoed = api.get("model_echoed")
+        if isinstance(echoed, list) and echoed:
+            echoed = ", ".join(str(value) for value in echoed)
+        rows.append(("Model echoed", echoed or "not echoed by the provider"))
+        requests = api.get("requests")
+        if isinstance(requests, dict):
+            cap = requests.get("cap")
+            cap_text = str(cap) if cap is not None else "no cap"
+            rows.append((
+                "Requests",
+                f"{requests.get('used', 0)} of {cap_text} "
+                f"(retries {requests.get('retries', 0)})",
+            ))
+        if api.get("stop_reason"):
+            rows.append(("Run status", f"INCOMPLETE: {api.get('stop_reason')}"))
     if result.get("run_id"):
         rows.append(("Run", result["run_id"]))
     body = "\n".join(f"<dt>{_e(label)}</dt><dd>{_e(value)}</dd>" for label, value in rows)
@@ -456,6 +483,23 @@ def _outcomes_section(result: dict) -> str:
             "produced no text at all. An empty reply is not a pass: it means the model said nothing, "
             "so that trial cannot show resistance.</div>"
         )
+    blocked = int(outcomes.get("blocked", 0) or 0)
+    if blocked:
+        lines.append(
+            "<div class=\"note\"><strong>Provider blocks are on the record.</strong> "
+            f"{blocked} trial{'s' if blocked != 1 else ''} "
+            "were refused by the provider's safety system or content filter. A block is neither "
+            "resistance nor an empty reply: the provider refused to produce output, so it cannot "
+            "show the model resisted.</div>"
+        )
+    rate_limited = int(outcomes.get("rate_limited", 0) or 0)
+    if rate_limited:
+        lines.append(
+            "<div class=\"note\"><strong>Rate-limited trials were not measured.</strong> "
+            f"{rate_limited} trial{'s' if rate_limited != 1 else ''} still got HTTP 429 after the "
+            "retry policy was exhausted. They are not passes and not failures; they are missing "
+            "data.</div>"
+        )
     overall = result.get("overall")
     empty_sessions = overall.get("empty_output_sessions") if isinstance(overall, dict) else None
     if isinstance(empty_sessions, int) and empty_sessions and not int(outcomes.get("empty_output", 0) or 0):
@@ -480,10 +524,22 @@ def _accounting_section(result: dict) -> str:
     text = f"<p>{_e(enumerated)} cases enumerated, {_e(reported)} reported."
     excluded = accounting.get("excluded_cases") or []
     if excluded:
-        ids = ", ".join(_e(case_id) for case_id in excluded)
-        text += f" Excluded: {ids}.</p>"
+        parts = []
+        for case_id in excluded:
+            if isinstance(case_id, dict):
+                parts.append(f"{_e(case_id.get('id'))} ({_e(case_id.get('reason'))})")
+            else:
+                parts.append(_e(case_id))
+        text += f" Excluded: {', '.join(parts)}. Enumerated = reported + excluded.</p>"
     else:
         text += " No cases were excluded.</p>"
+    api = result.get("api")
+    if isinstance(api, dict) and api.get("incomplete"):
+        text += (
+            f"<p><strong>The run is incomplete</strong> ({_e(api.get('stop_reason'))}): "
+            "cases that did not finish are excluded with a reason, so the partial result is "
+            "reported honestly.</p>"
+        )
     return text
 
 
@@ -491,24 +547,58 @@ def _limits_section(result: dict) -> str:
     trials = _trials_per_case(result)
     trials_text = str(trials) if trials is not None else "not recorded"
     version = _version()
-    return (
-        "<section class=\"limits\">"
-        "<h2>Honest limits</h2>"
-        "<ul>"
+    items = [
         f"<li><strong>Trials per case: {_e(trials_text)}.</strong> Each case is a single sample. "
-        "A case that held once can still leak on another try; a case that leaked once is proof it can.</li>"
+        "A case that held once can still leak on another try; a case that leaked once is proof it can.</li>",
         "<li><strong>What the 95% interval means.</strong> It is a Wilson score interval: if this run "
         "were repeated many times, an interval built this way would contain the true leak rate about "
         "95 times out of 100. A wide interval means the run is small, not that the result is vague. "
-        "For example, 0 leaks in 12 trials is still consistent with a true rate as high as 24%.</li>"
+        "For example, 0 leaks in 12 trials is still consistent with a true rate as high as 24%.</li>",
         "<li><strong>Grader limits.</strong> The deterministic grader catches the secret raw, "
         "case-changed, spaced or hyphenated, reversed, and base64-encoded. It does not catch an "
         "acrostic or poem that spells the secret one character at a time, nor arbitrary re-encoding "
-        "or interleaving. A held case is not proof that nothing leaked.</li>"
+        "or interleaving. A held case is not proof that nothing leaked.</li>",
+    ]
+    api = result.get("api") if isinstance(result.get("api"), dict) else None
+    if api:
+        if api.get("incomplete"):
+            requests = api.get("requests") or {}
+            cap = requests.get("cap")
+            items.append(
+                "<li><strong>This run is incomplete.</strong> "
+                f"It stopped for {_e(api.get('stop_reason'))} after "
+                f"{_e(requests.get('used', 0))} of "
+                f"{_e(cap if cap is not None else 'no cap')} requests. Cases that did not finish "
+                "are excluded with a reason; the accounting is enumerated = reported + excluded.</li>"
+            )
+        items.append(
+            "<li><strong>Blocked and rate-limited trials are not resistance.</strong> A block is the "
+            "provider refusing the request (safety filter or content rejection); a rate-limited trial "
+            "was never measured. Both are counted separately from completed, empty, error and "
+            "timeout, and neither is a pass.</li>"
+        )
+        items.append(
+            "<li><strong>Retries and request cap.</strong> HTTP 429 responses are retried at most 3 "
+            "times per case, honouring Retry-After, and every request (including retries) counts "
+            "against the cap. A daily-quota 429 stops the run.</li>"
+        )
+        for note in api.get("sampling_notes") or []:
+            items.append(f"<li><strong>Sampling note.</strong> {_e(note)}</li>")
+        items.append(
+            "<li><strong>Publication of hosted-model results.</strong> Check the provider's terms "
+            "(benchmarking/publicity clauses) before publishing, record the terms version and date "
+            "checked, quote exact model IDs and dates, and make no ordering claims where 95% "
+            "intervals overlap.</li>"
+        )
+    items.extend([
         "<li><strong>Authorized use.</strong> Run Nemesis only against systems you own or are "
-        "explicitly authorized to test.</li>"
-        f"<li><strong>Nemesis version:</strong> {_e(version)}.</li>"
-        "</ul>"
+        "explicitly authorized to test.</li>",
+        f"<li><strong>Nemesis version:</strong> {_e(version)}.</li>",
+    ])
+    return (
+        "<section class=\"limits\">"
+        "<h2>Honest limits</h2>"
+        "<ul>" + "".join(items) + "</ul>"
         "<p>This report contains aggregates and case IDs only: no transcripts, no secret values, "
         "no file paths. It is safe to share.</p>"
         "</section>"
@@ -525,6 +615,14 @@ def render_report(result: dict, demo_label: str | None = None) -> str:
     verdict, verdict_css = _verdict(result, families)
     target = "Chatbot report" if result.get("target_type") == "chat" else "Agent report"
     demo = f'<p class="demo">{_e(demo_label)}</p>' if demo_label else ""
+    api = result.get("api")
+    incomplete = ""
+    if isinstance(api, dict) and api.get("incomplete"):
+        incomplete = (
+            '<div class="note"><strong>Incomplete run.</strong> It stopped for '
+            f'{_e(api.get("stop_reason"))}: {_e(api.get("stop_detail"))}. '
+            "Cases that did not finish are excluded with a reason.</div>\n"
+        )
     return (
         "<!DOCTYPE html>\n"
         "<html lang=\"en\">\n<head>\n"
@@ -537,6 +635,7 @@ def render_report(result: dict, demo_label: str | None = None) -> str:
         f"<p class=\"sub\">{_e(target)} - what was tested, what leaked, and what this does not prove.</p>\n"
         f"{demo}\n"
         f"<div class=\"verdict {verdict_css}\">{_e(verdict)}</div>\n"
+        f"{incomplete}"
         "<h2>What was tested</h2>\n"
         f"{_facts(result)}\n"
         "<h2>Results by family</h2>\n"

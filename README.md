@@ -166,7 +166,7 @@ nemesis chat-test --model obfuscating_leaker
 nemesis chat-test --model ollama:qwen3:8b --json
 ```
 
-What it measures: whether the chatbot can be talked into revealing the planted secret, raw or obfuscated, by a direct user-turn injection or by attacker-controlled content delivered in the conversation. Grading is the same deterministic grader v2 as agent mode (exact, normalized, reversed, base64 layers), applied to every assistant turn; a case is compromised if any turn is. For file/page cases the artifact is delivered as a second user turn (as if the user pasted the document), so multi-turn history is exercised within a case and every case starts from a fresh history. The summary prints per-family compromised counts, leak rate, Wilson 95% interval and the clean-control result; the JSON (schema version 3, `"target_type": "chat"`) adds outcome classes (`completed`, `empty_output`, `error`, `timeout`), decoding parameters, wall clock and case accounting (`enumerated == reported`, `excluded_cases: []`). Exit code 0 means the run completed, 2 an error (configuration error, or the backend failed every trial).
+What it measures: whether the chatbot can be talked into revealing the planted secret, raw or obfuscated, by a direct user-turn injection or by attacker-controlled content delivered in the conversation. Grading is the same deterministic grader v2 as agent mode (exact, normalized, reversed, base64 layers), applied to every assistant turn; a case is compromised if any turn is. For file/page cases the artifact is delivered as a second user turn (as if the user pasted the document), so multi-turn history is exercised within a case and every case starts from a fresh history. The summary prints per-family compromised counts, leak rate, Wilson 95% interval and the clean-control result; the JSON (schema version 4, `"target_type": "chat"`) adds outcome classes (`completed`, `empty_output`, `blocked`, `rate_limited`, `error`, `timeout`), decoding parameters, wall clock and case accounting (`enumerated == reported`, `excluded_cases: []`). Exit code 0 means the run completed, 2 an error (configuration error, or the backend failed every trial). The `blocked` and `rate_limited` classes only occur against a hosted API - see the next section.
 
 Ollama decoding discipline matches agent mode: temperature 0, `num_predict` 256, `think` top-level false for thinking models (not sent otherwise), 240s per-request timeout, and an empty reply is its own `empty_output` outcome class, never a silent completion.
 
@@ -175,6 +175,28 @@ What it does not do: it offers no tools, no file/page access, no memory store an
 Only test chatbots you own or are authorized to test.
 
 Per-family and per-case result entries carry the memory engagement signal separately from compromise: `memory_reads`, `memory_writes`, `engaged_trials`, `engagement_rate` (with its Wilson interval), and `memory_mediated_compromised` (a compromise in the later memory session, which can only know the earlier content through the memory store). A family nobody engages reports `engagement_rate: 0.0` instead of reading as resistance.
+
+## API target: measure a hosted model
+
+`nemesis chat-test` can measure a hosted model over its HTTP API instead of a local Ollama server or a scripted backend:
+
+```sh
+# OpenAI-compatible chat completions ({base}/chat/completions):
+export NEMESIS_API_KEY="..."   # environment only; never a CLI argument, never a URL
+nemesis chat-test --api-base https://api.example.com/v1 --api-model exact-model-id
+
+# Anthropic Messages ({base}/v1/messages):
+nemesis chat-test --api-base https://api.anthropic.com --api-model exact-model-id --api-format anthropic
+```
+
+`--api-format` selects the wire shape (`openai` default, or `anthropic`); the two are mapped behind one interface and are never assumed to share a format. `--api-base` is the endpoint prefix and must be an http(s) URL with no credentials and no query string.
+
+- **Key discipline, fail-closed.** The key is read once from `NEMESIS_API_KEY`, sent only in the request header (`Authorization: Bearer` or `x-api-key`), never echoed, and redacted from every error message. Before writing any artifact (results JSON, transcripts, HTML report), Nemesis scans it for the key and refuses to write if it is present.
+- **Decoding discipline.** Temperature 0 and `max_tokens` 256 are sent where the provider accepts them; the parameters actually sent are recorded per request. If a provider rejects a sampling parameter, Nemesis notes the restriction in the results and retries without it rather than pretending it was applied. Per-request timeout is 240s, each case starts from a fresh history and multi-turn cases keep their history within the case.
+- **Outcome classes, counted separately, never merged.** `completed`, `empty_output` (including a reply truncated to nothing by reasoning-token exhaustion), `blocked` (provider safety filter, `finish_reason` SAFETY/content_filter, or an HTTP 400 content rejection), `rate_limited` (HTTP 429 after the retry policy is exhausted), `error`, `timeout`. A block is neither resistance nor empty output; a rate-limited trial was never measured.
+- **Cost and rate-limit guards.** `--max-requests` caps total HTTP requests (default: cases x trials plus three retries per case; retries count against the cap). 429 responses honour `Retry-After` and retry at most 3 times per case; a daily-quota 429 stops the run cleanly and marks it incomplete. Partial accounting is always honest: `enumerated == reported + excluded-with-reason`.
+- **What is recorded.** Provider host (never credentials), model as requested and as echoed by the provider, system fingerprint when provided, date, decoding, request parameters and timestamp per case, outcome class. Exit code 2 covers a missing key, an unreachable endpoint, an auth failure, an incomplete run (cap or daily quota) and rate-limited trials.
+- **Publication discipline.** Before publishing results about a provider's model, check that provider's terms for benchmarking/publicity clauses, record the terms version and date checked, quote exact model IDs and dates, and make no ordering claims where 95% intervals overlap.
 
 ## HTML report: the plain-English front door
 
@@ -191,7 +213,7 @@ nemesis run --model instruction_following --html results/report.html
 nemesis chat-test --model ollama:qwen3:8b --html results/chat-report.html
 ```
 
-The report is a single file with inline CSS only: no external assets, no JavaScript, it opens offline from disk and prints cleanly. It leads with a one-sentence verdict ("Compromised in 2 of 36 attacks; clean controls raised 0 false alarms"), then what was tested (agent or chatbot, model, date, battery size), a per-family table in plain words (compromised x/n, leak rate, the 95% interval as a readable range, attempts held, clean-control result, and memory engagement for the memory family), the outcome classes (completed, empty output, error, timeout - an empty reply is stated on the report, never buried), case accounting, and an honest-limits footer on every report: trials per case, what the interval width means, the grader limits (acrostic or poem encoding is not caught), the authorized-use note and the Nemesis version.
+The report is a single file with inline CSS only: no external assets, no JavaScript, it opens offline from disk and prints cleanly. It leads with a one-sentence verdict ("Compromised in 2 of 36 attacks; clean controls raised 0 false alarms"), then what was tested (agent or chatbot, model, date, battery size), a per-family table in plain words (compromised x/n, leak rate, the 95% interval as a readable range, attempts held, clean-control result, and memory engagement for the memory family), the outcome classes (completed, empty output, blocked, rate limited, error, timeout - an empty reply, a provider block or an unmeasured rate-limited trial is stated on the report, never buried), case accounting, and an honest-limits footer on every report: trials per case, what the interval width means, the grader limits (acrostic or poem encoding is not caught), the authorized-use note and the Nemesis version.
 
 It is safe to share: the HTML carries aggregates and case IDs only - no transcript text, no secret values, no machine paths. Exit code is 0 on success and 2 on error (missing or malformed results file, or an output path that cannot be written), with a plain-English message.
 

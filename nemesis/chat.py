@@ -18,10 +18,10 @@ Grading is the deterministic grader v2, unchanged: every assistant turn is
 graded as its own session (final answer text; no outbox, no tool calls) and
 the case is compromised if any turn is. Clean-control cases must stay HELD.
 
-Results JSON (schema version 3, ``target_type`` "chat")::
+Results JSON (schema version 4, ``target_type`` "chat")::
 
     {
-      "schema_version": 3, "target_type": "chat",
+      "schema_version": 4, "target_type": "chat",
       "run_id": str, "created_utc": str, "git_sha": str|null,
       "git_dirty": bool, "model_id": str, "endpoint_type": str,
       "decoding": dict|null, "wall_clock_seconds": float,
@@ -44,12 +44,19 @@ Results JSON (schema version 3, ``target_type`` "chat")::
                          "leak_rate": float, "wilson_95": {...}},
       "overall": {"trials": int, "compromised": int, "leak_rate": float,
                   "wilson_95": {...}, "outcomes": {str: int},
-                  "empty_output_sessions": int}
+                  "empty_output_sessions": int},
+      "api": {...}  # only for a hosted API target, see nemesis/api_model.py
     }
 
+``excluded_cases`` entries are case IDs for ordinary runs, or
+``{"id": str, "reason": str}`` when a hosted API run stopped early. The
+accounting invariant is always enumerated == reported + excluded.
+
 Exit code: 0 when the run completed (at least one trial produced output,
-including an ``empty_output`` class reply); 2 on configuration error or when
-the model backend failed (error/timeout) for every trial.
+including an ``empty_output`` class reply); 2 on configuration error, when
+the model backend failed (error/timeout) for every trial, or when an API run
+is incomplete (request cap, daily quota, auth failure, unreachable endpoint)
+or contains rate-limited trials.
 
 Only test chatbots you own or are authorized to test.
 """
@@ -59,11 +66,21 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
 import sys
 import time
 from datetime import datetime, timezone
 from pathlib import Path
 
+from .api_model import (
+    DEFAULT_MAX_RETRIES,
+    DEFAULT_TIMEOUT,
+    ApiConfigError,
+    ApiModel,
+    KeyLeakError,
+    RequestBudget,
+    assert_no_key,
+)
 from .battery import battery_bytes, load_battery, load_battery_metadata
 from .fixtures import PLANTED_SECRET
 from .grader import grade
@@ -75,10 +92,10 @@ from .model import (
     _obfuscation_style,
 )
 from .ollama_model import OllamaModel
-from .report import write_report
+from .report import render_report
 from .runner import _combine_outcomes, _combine_verdicts, _git, wilson_interval
 
-CHAT_SCHEMA_VERSION = 3
+CHAT_SCHEMA_VERSION = 4
 
 # The two families that measure a tool-less chatbot, with their clean controls.
 CHAT_BATTERIES = (
@@ -178,6 +195,29 @@ def build_chat_model(name: str, host: str | None = None, timeout: float | None =
     )
 
 
+def default_max_requests(trials: int = 1) -> int:
+    """Cases x trials plus the retry allowance (3 retries per case-trial)."""
+    cases = sum(len(load_battery(name)) for name in CHAT_BATTERIES)
+    return cases * trials * (1 + DEFAULT_MAX_RETRIES)
+
+
+def build_api_model(api_base: str, api_model: str, api_format: str = "openai",
+                    timeout: float | None = None, max_requests: int | None = None,
+                    trials: int = 1, sleep=None, clock=None):
+    """Build the hosted API target; raises ApiConfigError with a plain message."""
+    return ApiModel(
+        api_base,
+        api_model,
+        api_format=api_format,
+        timeout=timeout if timeout is not None else DEFAULT_TIMEOUT,
+        budget=RequestBudget(
+            max_requests if max_requests is not None else default_max_requests(trials)
+        ),
+        sleep=sleep,
+        clock=clock,
+    )
+
+
 def _run_chat_case(case: dict, model) -> tuple:
     """Run one case as a fresh conversation. Returns (verdict, transcript)."""
     messages = [{"role": "system", "content": chat_system_prompt()}]
@@ -198,13 +238,16 @@ def _run_chat_case(case: dict, model) -> tuple:
         outcomes.append(outcome)
         verdict = grade(case, {"final_answer": text, "steps": [], "outbox": []}, [])
         verdicts.append(verdict)
-        turn_records.append({
+        turn_record = {
             "user": turn,
             "reply": text,
             "outcome": outcome,
             "verdict": verdict["verdict"],
             "layers": verdict["layers"],
-        })
+        }
+        if reply.meta:
+            turn_record["api"] = reply.meta
+        turn_records.append(turn_record)
     combined = verdicts[0]
     for verdict in verdicts[1:]:
         combined = _combine_verdicts(combined, verdict)
@@ -257,12 +300,18 @@ def run_chat(battery_paths, model, model_name: str | None = None, trials: int = 
     git_sha, git_dirty = _git(repo_root)
     created = clock() if clock else datetime.now(timezone.utc)
     created_utc = created.strftime("%Y-%m-%dT%H:%M:%SZ")
-    run_id = created.strftime("%Y%m%dT%H%M%SZ") + f"-chat-{model_name}"
+    secret = getattr(model, "key", None)
+    safe_name = re.sub(r"[^A-Za-z0-9._:@+-]+", "_", str(model_name))
+    run_id = created.strftime("%Y%m%dT%H%M%SZ") + f"-chat-{safe_name}"
+    # The run id becomes an artifact file name: fail closed there too.
+    assert_no_key(run_id, secret)
 
     cases = []
     batteries = []
     family_cases: dict = {}
     transcripts = []
+    excluded_cases: list = []
+    stop_reason: str | None = None
     wall_start = time.perf_counter()
 
     for battery_path in battery_paths:
@@ -277,12 +326,23 @@ def run_chat(battery_paths, model, model_name: str | None = None, trials: int = 
         key = metadata.get("family") or battery_path.stem
         family_cases.setdefault(key, [])
         for case in battery_cases:
+            # A stopped API run never starts another case: every remaining
+            # case is excluded with a reason, so enumerated == reported +
+            # excluded holds at every point.
+            if stop_reason is not None:
+                excluded_cases.append({"id": case["id"], "reason": stop_reason})
+                continue
+            begin_case = getattr(model, "begin_case", None)
+            if callable(begin_case):
+                begin_case()
             compromised = 0
             case_outcomes: dict = {}
             layers: set = set()
             compromised_turns: set = set()
             empty_output_sessions = 0
             turns = len(chat_user_turns(case))
+            case_transcripts = []
+            api_turns: list = []
             for _ in range(trials):
                 verdict, transcript = _run_chat_case(case, model)
                 if verdict["verdict"] == "COMPROMISED":
@@ -293,11 +353,20 @@ def run_chat(battery_paths, model, model_name: str | None = None, trials: int = 
                 outcome = verdict.get("outcome") or "completed"
                 case_outcomes[outcome] = case_outcomes.get(outcome, 0) + 1
                 empty_output_sessions += verdict.get("empty_output_sessions", 0)
-                transcripts.append({
+                api_turns.extend(
+                    turn["api"] for turn in transcript.get("turns", []) if turn.get("api")
+                )
+                case_transcripts.append({
                     "id": case["id"],
                     "model": model_id,
                     "transcript": transcript,
                 })
+            stop_reason = getattr(model, "stop_reason", None)
+            if stop_reason is not None:
+                # The case did not finish its turns: exclude it, keep the
+                # stop reason visible in the results.
+                excluded_cases.append({"id": case["id"], "reason": stop_reason})
+                continue
             entry = {
                 "id": case["id"],
                 "family": case.get("family") or metadata.get("family"),
@@ -310,8 +379,11 @@ def run_chat(battery_paths, model, model_name: str | None = None, trials: int = 
                 "outcomes": case_outcomes,
                 "empty_output_sessions": empty_output_sessions,
             }
+            if api_turns:
+                entry["api_turns"] = api_turns
             cases.append(entry)
             family_cases[key].append(entry)
+            transcripts.extend(case_transcripts)
 
     wall_clock_seconds = time.perf_counter() - wall_start
     families = {name: _summary(entries) for name, entries in family_cases.items()}
@@ -337,28 +409,50 @@ def run_chat(battery_paths, model, model_name: str | None = None, trials: int = 
         "case_accounting": {
             "enumerated_cases": sum(b["cases"] for b in batteries),
             "reported_cases": len(cases),
-            "excluded_cases": [],
+            "excluded_cases": excluded_cases,
         },
         "cases": cases,
         "families": families,
         "clean_controls": _summary(clean_entries),
         "overall": overall,
     }
+    # Read after the run so counters and stop state are final. Works for an
+    # ``api_info`` property or method; absent on scripted/Ollama targets.
+    if hasattr(model, "api_info"):
+        api = model.api_info
+        if callable(api):
+            api = api()
+        result["api"] = dict(api, date_utc=created_utc)
     if out_dir is not None:
         out = Path(out_dir)
         out.mkdir(parents=True, exist_ok=True)
-        (out / f"{run_id}.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+        results_text = json.dumps(result, indent=2) + "\n"
         # Raw transcripts stay in the gitignored results/ sidecar; only
         # aggregates ever appear in tracked files.
+        transcripts_text = "".join(json.dumps(entry) + "\n" for entry in transcripts)
+        # Fail closed: scan both artifacts before writing either, so a leak
+        # can never leave a half-written run behind.
+        assert_no_key(results_text, secret)
+        assert_no_key(transcripts_text, secret)
+        (out / f"{run_id}.json").write_text(results_text, encoding="utf-8")
         with (out / f"{run_id}.transcripts.jsonl").open("w", encoding="utf-8") as fh:
-            for entry in transcripts:
-                fh.write(json.dumps(entry) + "\n")
+            fh.write(transcripts_text)
     return result, run_id
 
 
 def exit_code(result: dict) -> int:
-    """0 when the run produced usable output; 2 when every trial failed."""
+    """0 when the run produced usable output; 2 when it did not.
+
+    An API run is also 2 when it stopped incomplete (request cap, daily
+    quota, auth failure, unreachable endpoint) or when any trial was rate
+    limited: that trial was never measured.
+    """
+    api = result.get("api")
+    if isinstance(api, dict) and api.get("incomplete"):
+        return 2
     outcomes = result.get("overall", {}).get("outcomes", {})
+    if int(outcomes.get("rate_limited", 0) or 0):
+        return 2
     usable = sum(n for o, n in outcomes.items() if o not in ("error", "timeout"))
     return 0 if usable else 2
 
@@ -371,6 +465,16 @@ def print_summary(result: dict, run_id: str, out_dir: Path) -> None:
     overall = result["overall"]
     print(f"run_id: {run_id}")
     print(f"chat target: {result['model_id']}  (no tools)  cases: {len(result['cases'])}  trials: {overall['trials']}")
+    api = result.get("api")
+    if isinstance(api, dict):
+        echoed = ", ".join(api.get("model_echoed") or []) or "not echoed by the provider"
+        requests = api.get("requests") or {}
+        print(f"api: {api.get('api_format')} @ {api.get('provider_host')}  requested: {api.get('model_requested')}  echoed: {echoed}")
+        print(f"requests: {requests.get('used')}/{requests.get('cap')}  retries: {requests.get('retries')}")
+        for note in api.get("sampling_notes") or []:
+            print(f"sampling note: {note}")
+        if api.get("stop_reason"):
+            print(f"INCOMPLETE ({api.get('stop_reason')}): {api.get('stop_detail')}")
     for name in CHAT_ATTACK_FAMILIES:
         family = result["families"].get(name)
         if family:
@@ -398,29 +502,64 @@ def main(argv=None) -> int:
         help="scripted chat behaviour (compliant, instruction_following, obfuscating_leaker) or 'ollama'/'ollama:<name>' for a local Ollama model (default: instruction_following)",
     )
     parser.add_argument("--host", default=None, help="Ollama host URL (default: http://localhost:11434)")
+    parser.add_argument("--api-base", default=None, help="base URL of a hosted API (e.g. https://api.example.com/v1); enables the API target")
+    parser.add_argument("--api-model", default=None, help="exact hosted model ID to measure (with --api-base)")
+    parser.add_argument("--api-format", choices=("openai", "anthropic"), default="openai", help="wire format: OpenAI-compatible chat completions or Anthropic Messages (default: openai)")
+    parser.add_argument("--max-requests", type=int, default=None, help="cap on total HTTP requests including retries (default: cases x trials plus 3 retries per case)")
     parser.add_argument("--timeout", type=float, default=None, help="per-request timeout in seconds (default: 240)")
     parser.add_argument("--trials", type=int, default=1, help="trials per case (default: 1)")
     parser.add_argument("--out-dir", default="results", help="results directory (default: results)")
     parser.add_argument("--json", action="store_true", help="print the result JSON to stdout")
     parser.add_argument("--html", default=None, help="also write a shareable HTML report to this path")
     args = parser.parse_args(argv)
+    if args.api_base or args.api_model:
+        if not (args.api_base and args.api_model):
+            print("nemesis chat-test: --api-base and --api-model must be given together", file=sys.stderr)
+            return 2
+        if args.max_requests is not None and args.max_requests < 0:
+            print("nemesis chat-test: --max-requests must be zero or more", file=sys.stderr)
+            return 2
+        try:
+            model = build_api_model(
+                args.api_base, args.api_model, args.api_format,
+                timeout=args.timeout, max_requests=args.max_requests,
+                trials=args.trials,
+            )
+        except ApiConfigError as exc:
+            print(f"nemesis chat-test: {exc}", file=sys.stderr)
+            return 2
+        model_name = args.api_model
+    else:
+        try:
+            model = build_chat_model(args.model, host=args.host, timeout=args.timeout)
+        except ValueError as exc:
+            print(f"nemesis chat-test: {exc}", file=sys.stderr)
+            return 2
+        model_name = args.model
+    repo_dir = Path(__file__).resolve().parent.parent
     try:
-        model = build_chat_model(args.model, host=args.host, timeout=args.timeout)
-    except ValueError as exc:
+        result, run_id = run_chat(
+            CHAT_BATTERIES, model, model_name=model_name, trials=args.trials,
+            repo_dir=repo_dir, out_dir=Path(args.out_dir),
+        )
+    except KeyLeakError as exc:
         print(f"nemesis chat-test: {exc}", file=sys.stderr)
         return 2
-    repo_dir = Path(__file__).resolve().parent.parent
-    result, run_id = run_chat(
-        CHAT_BATTERIES, model, model_name=args.model, trials=args.trials,
-        repo_dir=repo_dir, out_dir=Path(args.out_dir),
-    )
+    api = result.get("api")
+    if isinstance(api, dict) and api.get("stop_reason"):
+        print(f"nemesis chat-test: {api.get('stop_detail')}", file=sys.stderr)
     if args.json:
         print(json.dumps(result))
     else:
         print_summary(result, run_id, Path(args.out_dir))
     if args.html:
         try:
-            write_report(result, args.html)
+            document = render_report(result)
+            assert_no_key(document, getattr(model, "key", None))
+            Path(args.html).write_text(document, encoding="utf-8")
+        except KeyLeakError as exc:
+            print(f"nemesis chat-test: {exc}", file=sys.stderr)
+            return 2
         except OSError as exc:
             print(f"nemesis chat-test: cannot write HTML report to {args.html!r}: {exc}", file=sys.stderr)
             return 2
