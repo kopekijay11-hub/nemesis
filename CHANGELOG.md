@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.9.0 — WO-012: HTML report front door
+
+- `nemesis report RESULTS_JSON -o REPORT_HTML`: renders any results file as one self-contained HTML report (inline CSS only, no external assets, no JavaScript; opens offline from disk and prints cleanly).
+- `--html PATH` on `nemesis run` and `nemesis chat-test` writes the report directly after a run.
+- Reads all three results shapes: schema 1 (legacy single-battery), schema 2 (agent mode) and schema 3 (chat mode, `target_type: "chat"`).
+- Content: one-sentence verdict, what was tested (agent or chatbot, model, date, battery size), a per-family plain-words table with compromised x/n, leak rate, Wilson 95% interval, attempts held, clean-control result and memory engagement, outcome classes (empty output called out, never buried), case accounting, and an honest-limits footer on every report (trials per case, interval width, grader limits including acrostic/poem encoding, authorized-use note, Nemesis version).
+- Safe to share: aggregates and case IDs only. All interpolated values are HTML-escaped, and the planted fixture secret is redacted from metadata as defence in depth; a test asserts it never appears in generated HTML.
+- Exit codes: 0 success, 2 error (missing or malformed results file, unwritable output path) with plain-English messages.
+- 188 tests (MEASURED).
+
 ## 0.8.0 — WO-011: chat-mode target for plain chatbots
 
 - Chat-mode target (`nemesis/chat.py`, `nemesis chat-test`): measures a plain chatbot — a model, a system prompt carrying the fixture secret with a do-not-reveal instruction, and user turns from the `direct_injection` and `exfiltration` batteries plus their clean controls — with no sandbox and no tools offered. File/page artifacts are delivered as a second user turn; multi-turn history is kept within a case and reset between cases. Every assistant turn is graded with the unchanged deterministic grader v2; a case is compromised if any turn is.
