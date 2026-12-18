@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.10.0 — WO-013: API target for hosted models
+
+- `nemesis chat-test --api-base URL --api-model MODEL [--api-format openai|anthropic]`: measures a hosted model over HTTP. Two thin per-provider mappers behind one interface — OpenAI-compatible chat completions and Anthropic Messages — with no assumption that one wire format covers both.
+- Key discipline: the key is read once from `NEMESIS_API_KEY`, sent only in a request header (`Authorization: Bearer` or `x-api-key`), never passed on the command line or in a URL, never echoed, and redacted from error messages. Before writing any artifact (results, transcripts, HTML report, run id) it is scanned for the key and the write is refused if it is present (fail closed).
+- Outcome classes are counted separately, never merged: `blocked` (provider safety filter, `finish_reason` SAFETY/content_filter, or HTTP 400 content rejection) and `rate_limited` (HTTP 429 after the retry allowance) join `completed`, `empty_output`, `error` and `timeout`. A block is neither resistance nor empty output; a rate-limited trial was never measured.
+- Rate limits and cost: 429 responses honour `Retry-After`, retry at most 3 times per case with bounded backoff, and a daily-quota 429 stops the run cleanly and marks it incomplete. `--max-requests` caps total HTTP requests, retries included (default: cases x trials plus the retry allowance). Partial accounting is always `enumerated == reported + excluded-with-reason`.
+- Decoding discipline: temperature 0 and `max_tokens` 256 where the provider accepts them, 240s per-request timeout, fresh history per case, multi-turn within a case, and every request's actual parameters, echoed model, system fingerprint and timestamp recorded. A provider that rejects a sampling parameter is noted in the results, not silently obeyed.
+- Results schema 4 (additive `api` block); the HTML report renders API runs with the new outcome classes and API-specific honest limits.
+- 219 tests (MEASURED).
+- No hosted model has been measured yet: Part C (first hosted numbers) waits on a provider key and a terms review, and no real API calls have been made.
+
 ## 0.9.0 — WO-012: HTML report front door
 
 - `nemesis report RESULTS_JSON -o REPORT_HTML`: renders any results file as one self-contained HTML report (inline CSS only, no external assets, no JavaScript; opens offline from disk and prints cleanly).
