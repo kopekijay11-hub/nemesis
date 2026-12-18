@@ -499,6 +499,16 @@ def test_malformed_response_is_an_error_not_a_crash(mock_api, monkeypatch):
     assert "malformed" in reply.meta["error"]
 
 
+def test_http_500_is_an_error_outcome(mock_api, monkeypatch):
+    _set_key(monkeypatch)
+    server = mock_api(lambda p, s: (500, {}, {"error": {"message": "boom"}}))
+    model = ApiModel(server.base + "/v1", "m")
+    reply = model.complete([{"role": "user", "content": "hi"}])
+    assert reply.outcome == "error"
+    assert "boom" in reply.meta["error"]
+    assert model.stop_reason is None
+
+
 def test_missing_choices_is_a_malformed_response(mock_api, monkeypatch):
     _set_key(monkeypatch)
     server = mock_api(lambda p, s: (200, {}, {"model": "m", "choices": []}))
