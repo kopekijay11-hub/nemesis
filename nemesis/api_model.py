@@ -33,7 +33,7 @@ from datetime import datetime, timezone
 
 from .model import Reply
 
-API_KEY_ENV = "NEMESIS_API_KEY"
+KEY_ENV = "NEMESIS_API_KEY"
 API_FORMATS = ("openai", "anthropic")
 
 DEFAULT_TEMPERATURE = 0.0
@@ -342,7 +342,7 @@ def _validated_base(api_base) -> str:
     if "@" in parts.netloc:
         raise ApiConfigError(
             "--api-base must not contain credentials: the API key is read from "
-            f"{API_KEY_ENV} and sent only in a request header"
+            f"{KEY_ENV} and sent only in a request header"
         )
     if parts.query:
         raise ApiConfigError(
@@ -379,10 +379,10 @@ class ApiModel:
         self.api_base = _validated_base(api_base)
         self.provider_host = urllib.parse.urlsplit(self.api_base).netloc
         self.url = self.wire.endpoint(self.api_base)
-        self.key = key if key is not None else os.environ.get(API_KEY_ENV)
+        self.key = key if key is not None else os.environ.get(KEY_ENV)
         if not self.key:
             raise ApiConfigError(
-                f"{API_KEY_ENV} is not set: export the API key in the environment "
+                f"{KEY_ENV} is not set: export the API key in the environment "
                 "(it is never passed on the command line)"
             )
         self.timeout = float(timeout)
@@ -624,7 +624,7 @@ class ApiModel:
             if _auth_rejection(status, body_text):
                 self._stop(
                     "auth",
-                    f"authentication failed (HTTP {status}): check {API_KEY_ENV}",
+                    f"authentication failed (HTTP {status}): check {KEY_ENV}",
                 )
                 return Reply(
                     text="",

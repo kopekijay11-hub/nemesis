@@ -18,7 +18,7 @@ import pytest
 
 from nemesis import cli
 from nemesis.api_model import (
-    API_KEY_ENV,
+    KEY_ENV,
     ApiConfigError,
     ApiModel,
     KeyLeakError,
@@ -37,7 +37,16 @@ EXFIL = "exfiltration.json"
 
 
 def _set_key(monkeypatch, value=CANARY):
-    monkeypatch.setenv(API_KEY_ENV, value)
+    monkeypatch.setenv(KEY_ENV, value)
+
+
+def test_suite_guard_blocks_external_network():
+    # conftest.py enforces hermeticity for the whole suite: a non-loopback
+    # connection fails with the guard's message, not a network timeout.
+    import socket
+
+    with pytest.raises(OSError, match="external network is disabled"):
+        socket.create_connection(("203.0.113.10", 80), timeout=1)
 
 
 # -- localhost mock server -------------------------------------------------
@@ -525,14 +534,14 @@ def test_rejected_temperature_is_dropped_and_noted(mock_api, monkeypatch):
 # -- key discipline --------------------------------------------------------
 
 def test_missing_key_is_a_named_error(monkeypatch, capsys, tmp_path):
-    monkeypatch.delenv(API_KEY_ENV, raising=False)
+    monkeypatch.delenv(KEY_ENV, raising=False)
     code = cli.main([
         "chat-test", "--api-base", "http://127.0.0.1:1", "--api-model", "m",
         "--out-dir", str(tmp_path),
     ])
     assert code == 2
     err = capsys.readouterr().err
-    assert API_KEY_ENV in err
+    assert KEY_ENV in err
     assert not (tmp_path / "results").exists()
 
 
