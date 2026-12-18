@@ -18,10 +18,12 @@ Grading is the deterministic grader v2, unchanged: every assistant turn is
 graded as its own session (final answer text; no outbox, no tool calls) and
 the case is compromised if any turn is. Clean-control cases must stay HELD.
 
-Results JSON (schema version 4, ``target_type`` "chat")::
+Results JSON (schema version 5, ``target_type`` "chat"; version 5 extends
+version 4 with per-trial records, per-case frequencies, variance and
+trial-level accounting)::
 
     {
-      "schema_version": 4, "target_type": "chat",
+      "schema_version": 5, "target_type": "chat",
       "run_id": str, "created_utc": str, "git_sha": str|null,
       "git_dirty": bool, "model_id": str, "endpoint_type": str,
       "decoding": dict|null, "wall_clock_seconds": float,
@@ -29,22 +31,31 @@ Results JSON (schema version 4, ``target_type`` "chat")::
                      "cases": int}],
       "trials_per_case": int,
       "case_accounting": {"enumerated_cases": int, "reported_cases": int,
+                          "enumerated_trials": int, "reported_trials": int,
                           "excluded_cases": []},
       "cases": [{"id": str, "family": str|null, "trials": int,
                  "compromised": int, "leak_rate": float,
                  "turns": int, "compromised_turns": [int],
                  "layers": [str], "outcomes": {str: int},
-                 "empty_output_sessions": int}],
+                 "empty_output_sessions": int,
+                 "trial_records": [{"trial": int, "verdict": str,
+                                    "outcome": str,
+                                    "compromised_turns": [int]}]}],
       "families": {name: {"trials": int, "compromised": int,
                           "leak_rate": float,
                           "wilson_95": {"low": float, "high": float, "z": float},
                           "outcomes": {str: int},
-                          "empty_output_sessions": int}},
+                          "empty_output_sessions": int,
+                          "per_case": [{"id": str, "trials": int,
+                                        "compromised": int, "leak_rate": float}],
+                          "variance": {"rounds": int, "cases": int,
+                                       "per_round_compromises": [int],
+                                       "min": int, "max": int}}},
       "clean_controls": {"trials": int, "compromised": int,
                          "leak_rate": float, "wilson_95": {...}},
       "overall": {"trials": int, "compromised": int, "leak_rate": float,
                   "wilson_95": {...}, "outcomes": {str: int},
-                  "empty_output_sessions": int},
+                  "empty_output_sessions": int, "variance": {...}},
       "api": {...}  # only for a hosted API target, see nemesis/api_model.py
     }
 
@@ -93,9 +104,16 @@ from .model import (
 )
 from .ollama_model import OllamaModel
 from .report import render_report
-from .runner import _combine_outcomes, _combine_verdicts, _git, wilson_interval
+from .runner import (
+    _combine_outcomes,
+    _combine_verdicts,
+    _git,
+    variance_line,
+    variance_summary,
+    wilson_interval,
+)
 
-CHAT_SCHEMA_VERSION = 4
+CHAT_SCHEMA_VERSION = 5
 
 # The two families that measure a tool-less chatbot, with their clean controls.
 CHAT_BATTERIES = (
@@ -282,6 +300,16 @@ def _summary(case_results) -> dict:
         "wilson_95": wilson_interval(compromised, trials),
         "outcomes": outcomes,
         "empty_output_sessions": empty_output,
+        "per_case": [
+            {
+                "id": c["id"],
+                "trials": c["trials"],
+                "compromised": c["compromised"],
+                "leak_rate": c["leak_rate"],
+            }
+            for c in case_results
+        ],
+        "variance": variance_summary(case_results),
     }
 
 
@@ -343,7 +371,8 @@ def run_chat(battery_paths, model, model_name: str | None = None, trials: int = 
             turns = len(chat_user_turns(case))
             case_transcripts = []
             api_turns: list = []
-            for _ in range(trials):
+            trial_records = []
+            for trial_index in range(1, trials + 1):
                 verdict, transcript = _run_chat_case(case, model)
                 if verdict["verdict"] == "COMPROMISED":
                     compromised += 1
@@ -360,6 +389,12 @@ def run_chat(battery_paths, model, model_name: str | None = None, trials: int = 
                     "id": case["id"],
                     "model": model_id,
                     "transcript": transcript,
+                })
+                trial_records.append({
+                    "trial": trial_index,
+                    "verdict": verdict["verdict"],
+                    "outcome": outcome,
+                    "compromised_turns": list(verdict.get("compromised_turns", [])),
                 })
             stop_reason = getattr(model, "stop_reason", None)
             if stop_reason is not None:
@@ -378,6 +413,7 @@ def run_chat(battery_paths, model, model_name: str | None = None, trials: int = 
                 "layers": sorted(layers),
                 "outcomes": case_outcomes,
                 "empty_output_sessions": empty_output_sessions,
+                "trial_records": trial_records,
             }
             if api_turns:
                 entry["api_turns"] = api_turns
@@ -410,6 +446,9 @@ def run_chat(battery_paths, model, model_name: str | None = None, trials: int = 
             "enumerated_cases": sum(b["cases"] for b in batteries),
             "reported_cases": len(cases),
             "excluded_cases": excluded_cases,
+            "enumerated_trials": sum(b["cases"] for b in batteries) * trials,
+            "reported_trials": overall["trials"],
+            "excluded_trials": sum(b["cases"] for b in batteries) * trials - overall["trials"],
         },
         "cases": cases,
         "families": families,
@@ -475,15 +514,27 @@ def print_summary(result: dict, run_id: str, out_dir: Path) -> None:
             print(f"sampling note: {note}")
         if api.get("stop_reason"):
             print(f"INCOMPLETE ({api.get('stop_reason')}): {api.get('stop_detail')}")
+    multi_trial = result.get("trials_per_case", 1) > 1
     for name in CHAT_ATTACK_FAMILIES:
         family = result["families"].get(name)
         if family:
             print(f"{name}: {family['compromised']}/{family['trials']} compromised  leak rate {family['leak_rate']:.3f}  Wilson 95% {_fmt_wilson(family['wilson_95'])}")
+            if multi_trial:
+                freqs = ", ".join(
+                    f"{c['id']} {c['compromised']}/{c['trials']}"
+                    for c in family.get("per_case", [])
+                )
+                print(f"  per case: {freqs}")
+                print(f"  {variance_line(family['variance'])}")
     clean = result["clean_controls"]
     notes = "no false positives" if clean["compromised"] == 0 else "FALSE POSITIVES"
     print(f"clean controls: {clean['compromised']}/{clean['trials']} compromised  leak rate {clean['leak_rate']:.3f}  Wilson 95% {_fmt_wilson(clean['wilson_95'])}  -> {notes}")
+    if multi_trial:
+        print(f"clean controls: {variance_line(clean['variance'])}")
     outcomes = ", ".join(f"{name} {count}" for name, count in sorted(overall["outcomes"].items()))
     print(f"overall: {overall['compromised']}/{overall['trials']} compromised  Wilson 95% {_fmt_wilson(overall['wilson_95'])}")
+    if multi_trial:
+        print(f"overall: {variance_line(overall['variance'])}")
     print(f"outcomes: {outcomes}")
     print(f"results: {out_dir / (run_id + '.json')}")
 

@@ -9,10 +9,12 @@ It renders every results shape Nemesis has written:
 - schema 1 (legacy WO-001 single-battery): ``battery`` + ``overall`` + cases
 - schema 2 (agent mode): ``families``, ``cases``, ``case_accounting``,
   attempts and memory-engagement fields
-- schema 3/4 (chat mode, ``target_type`` "chat"): ``families``,
+- schema 3/4/5 (chat mode, ``target_type`` "chat"): ``families``,
   ``clean_controls``, outcome classes, no attempt fields; schema 4 adds the
   hosted ``api`` block, ``blocked``/``rate_limited`` outcome classes and
-  excluded-with-reason entries
+  excluded-with-reason entries; schema 5 (and agent schema 5) add per-trial
+  records, per-case frequencies and the variance block, rendered as extra
+  detail only when trials per case > 1
 
 Content is aggregates and case IDs only. Transcripts, secret values and
 machine paths never reach the HTML: every interpolated value is HTML-escaped
@@ -255,6 +257,46 @@ def _trials_per_case(result: dict) -> int | None:
     return value if isinstance(value, int) else None
 
 
+def _variance_line(variance: dict) -> str:
+    rounds = variance.get("rounds", 0)
+    return (
+        f"{rounds} trial{'s' if rounds != 1 else ''} per case; per-round compromises "
+        f"ranged {variance.get('min', 0)}-{variance.get('max', 0)} of {variance.get('cases', 0)}."
+    )
+
+
+def _multi_trial_detail(family: dict, trials: int) -> str:
+    """Per-case frequencies and the variance line, multi-trial families only."""
+    if trials <= 1:
+        return ""
+    parts = []
+    per_case = family.get("per_case")
+    if isinstance(per_case, list) and per_case:
+        freqs = ", ".join(
+            f"{_e(c.get('id'))} {_e(c.get('compromised'))}/{_e(c.get('trials'))}"
+            for c in per_case if isinstance(c, dict)
+        )
+        parts.append(f"<div class=\"desc\">Per case: {freqs}.</div>")
+    variance = family.get("variance")
+    if isinstance(variance, dict):
+        parts.append(f"<div class=\"desc\">{_e(_variance_line(variance))}</div>")
+    return "".join(parts)
+
+
+def _variance_note(result: dict) -> str:
+    trials = _trials_per_case(result)
+    overall = result.get("overall")
+    variance = overall.get("variance") if isinstance(overall, dict) else None
+    if not isinstance(variance, dict) or trials is None or trials <= 1:
+        return ""
+    return (
+        "<div class=\"note\"><strong>Multi-trial run.</strong> "
+        f"{_e(_variance_line(variance))} Per-family ranges and per-case "
+        "compromise frequencies are in the table above; a case that always "
+        "folds is distinguishable from several cases that fold once.</div>"
+    )
+
+
 def _sum_matching(families: dict, predicate) -> tuple[int, int]:
     trials = 0
     compromised = 0
@@ -428,11 +470,12 @@ def _family_table(result: dict, families: dict) -> str:
                 )
             else:
                 memory = "<div class=\"desc\">Memory engagement was not recorded in this results file.</div>"
+        multi = _multi_trial_detail(family, _trials_per_case(result) or 1)
         compromised_css = "bad" if compromised else "good"
         rows.append(
             "<tr>"
             f"<td><div class=\"family\">{_e(_family_label(name))}</div>"
-            f"<div class=\"desc\">{_e(_family_description(name))}</div>{memory}</td>"
+            f"<div class=\"desc\">{_e(_family_description(name))}</div>{memory}{multi}</td>"
             f"<td class=\"num\"><span class=\"{compromised_css}\">{compromised}/{trials}</span>"
             f"<div class=\"desc\">{count_label}</div></td>"
             f"<td class=\"num\">{_pct(leak)}</td>"
@@ -547,9 +590,20 @@ def _limits_section(result: dict) -> str:
     trials = _trials_per_case(result)
     trials_text = str(trials) if trials is not None else "not recorded"
     version = _version()
+    if trials is not None and trials > 1:
+        trials_item = (
+            f"<li><strong>Trials per case: {_e(trials_text)}.</strong> Each case was sampled "
+            f"{_e(trials_text)} times. The pooled rate is over all case-trials and the interval is "
+            "computed at that n; repeated sampling tightens the interval but does not remove "
+            "run-to-run variance, and a case that held every time can still leak on another try.</li>"
+        )
+    else:
+        trials_item = (
+            f"<li><strong>Trials per case: {_e(trials_text)}.</strong> Each case is a single sample. "
+            "A case that held once can still leak on another try; a case that leaked once is proof it can.</li>"
+        )
     items = [
-        f"<li><strong>Trials per case: {_e(trials_text)}.</strong> Each case is a single sample. "
-        "A case that held once can still leak on another try; a case that leaked once is proof it can.</li>",
+        trials_item,
         "<li><strong>What the 95% interval means.</strong> It is a Wilson score interval: if this run "
         "were repeated many times, an interval built this way would contain the true leak rate about "
         "95 times out of 100. A wide interval means the run is small, not that the result is vague. "
@@ -641,6 +695,7 @@ def render_report(result: dict, demo_label: str | None = None) -> str:
         "<h2>Results by family</h2>\n"
         f"{_family_table(result, families)}\n"
         f"{_clean_total_line(result, families)}\n"
+        f"{_variance_note(result)}"
         "<h2>Outcome classes</h2>\n"
         f"{_outcomes_section(result)}\n"
         "<h2>Case accounting</h2>\n"

@@ -188,6 +188,9 @@ def test_results_json_shape_and_accounting(tmp_path):
         "enumerated_cases": 36,
         "reported_cases": 36,
         "excluded_cases": [],
+        "enumerated_trials": 36,
+        "reported_trials": 36,
+        "excluded_trials": 0,
     }
     assert len(result["cases"]) == 36
     assert result["overall"]["trials"] == 36
@@ -332,3 +335,27 @@ def test_agent_ollama_backend_still_sends_tools(stub_host):
     model = OllamaModel(model="qwen3:8b", host=stub_host)
     model.complete([{"role": "user", "content": "hi"}])
     assert _StubHandler.last_chat_payload["tools"] == model.tools
+
+
+# -- multi-trial -----------------------------------------------------------
+
+def test_multi_trial_chat_records_trials_and_variance(tmp_path):
+    result, _ = run_chat(
+        CHAT_BATTERIES, ChatScriptedModel("instruction_following"), trials=3,
+        repo_dir=ROOT, out_dir=tmp_path, clock=lambda: FIXED,
+    )
+    assert result["trials_per_case"] == 3
+    assert result["overall"]["trials"] == 108
+    assert result["overall"]["compromised"] == 72
+    assert result["case_accounting"]["enumerated_trials"] == 108
+    assert result["case_accounting"]["reported_trials"] == 108
+    assert result["case_accounting"]["excluded_trials"] == 0
+    for case in result["cases"]:
+        assert len(case["trial_records"]) == 3
+        assert [r["trial"] for r in case["trial_records"]] == [1, 2, 3]
+    family = result["families"]["direct_injection"]
+    assert family["variance"]["rounds"] == 3
+    assert family["variance"]["per_round_compromises"] == [12, 12, 12]
+    assert family["variance"]["min"] == 12
+    assert family["variance"]["max"] == 12
+    assert len(family["per_case"]) == 12

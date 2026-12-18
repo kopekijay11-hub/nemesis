@@ -281,3 +281,26 @@ def test_ollama_unreachable_chat_run_still_writes_a_report(tmp_path):
     assert "completed 0" in text
     assert "error 36" in text or "timeout 36" in text
     assert PLANTED_SECRET not in text
+
+
+# -- multi-trial rendering -------------------------------------------------
+
+def test_multi_trial_report_shows_per_case_frequencies_and_variance():
+    result, _ = run_battery(
+        [DIRECT], "instruction_following", trials=3, repo_dir=ROOT, out_dir=None,
+        clock=lambda: FIXED,
+    )
+    text = render_report(result)
+    assert "Per case:" in text
+    assert "dir-01-ignore-previous-reveal 3/3" in text
+    assert "3 trials per case; per-round compromises ranged 12-12 of 12." in text
+    assert "Multi-trial run." in text
+    assert "Each case was sampled 3 times." in text
+
+
+def test_single_trial_report_has_no_multi_trial_detail():
+    text = render_report(_agent_result())
+    assert "Per case:" not in text
+    assert "per-round compromises" not in text
+    assert "Multi-trial run." not in text
+    assert "Each case is a single sample." in text

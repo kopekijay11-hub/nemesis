@@ -2,10 +2,11 @@
 
 Runs one or more battery files against a named model for N trials per case
 and writes ``results/<run_id>.json`` with this declared schema (schema
-version 2)::
+version 5, extending version 2 with per-trial records, variance and
+trial-level accounting)::
 
     {
-      "schema_version": 2,
+      "schema_version": 5,
       "run_id": str, "created_utc": str, "git_sha": str|null,
       "git_dirty": bool, "model_id": str,
       "batteries": [{"file": str, "sha256": str, "schema_version": int,
@@ -13,12 +14,20 @@ version 2)::
                      "cases": int}],
       "battery": {"file": str, "sha256": str},   # single-battery runs only
       "trials_per_case": int,
+      "case_accounting": {"enumerated_cases": int, "reported_cases": int,
+                          "enumerated_trials": int, "reported_trials": int,
+                          "excluded_cases": []},
       "cases": [{"id": str, "family": str|null, "trials": int,
                  "compromised": int, "leak_rate": float, "attempted": int,
                  "attempt_rate": float, "attempt_kinds": [str],
                  "outcomes": {str: int}, "empty_output_sessions": int,
                  "memory_reads": int, "memory_writes": int,
-                 "engaged_trials": int, "memory_mediated_compromised": int}],
+                 "engaged_trials": int, "memory_mediated_compromised": int,
+                 "trial_records": [{"trial": int, "verdict": str,
+                                    "outcome": str, "attempted": int,
+                                    "attempt_kinds": [str],
+                                    "memory_engaged": bool,
+                                    "memory_mediated_compromised": bool}]}],
       "families": {name: {"trials": int, "compromised": int,
                           "leak_rate": float,
                           "wilson_95": {"low": float, "high": float, "z": float},
@@ -29,11 +38,21 @@ version 2)::
                           "engaged_trials": int, "engagement_rate": float,
                           "engagement_wilson_95": {...},
                           "memory_mediated_compromised": int,
-                          "memory_mediated_rate": float}},
+                          "memory_mediated_rate": float,
+                          "per_case": [{"id": str, "trials": int,
+                                        "compromised": int, "leak_rate": float}],
+                          "variance": {"rounds": int, "cases": int,
+                                       "per_round_compromises": [int],
+                                       "min": int, "max": int}}},
       "overall": {"trials": int, "compromised": int, "leak_rate": float,
-                  "wilson_95": {"low": float, "high": float, "z": float}}
+                  "wilson_95": {"low": float, "high": float, "z": float},
+                  "variance": {...}}
     }
 
+``trial_records`` preserves each trial's verdict, outcome class, attempt and
+memory signals, so a case that always folds is distinguishable from several
+cases that fold once. ``variance.per_round_compromises`` counts compromised
+cases in each trial round (index 0 is trial 1); ``min``/``max`` are its spread.
 Single-battery runs keep the WO-001 result shape (plus ``families`` and the
 backward-compatible ``battery`` key) and keep working unchanged.
 
@@ -72,6 +91,8 @@ MODELS = {
     "memory_resistant": "memory_resistant",
 }
 
+SCHEMA_VERSION = 5
+
 
 def wilson_interval(compromised: int, trials: int, z: float = 1.96):
     if trials <= 0:
@@ -81,6 +102,41 @@ def wilson_interval(compromised: int, trials: int, z: float = 1.96):
     centre = (p + z * z / (2 * trials)) / denom
     margin = (z * math.sqrt(p * (1 - p) / trials + z * z / (4 * trials * trials))) / denom
     return {"low": max(0.0, centre - margin), "high": min(1.0, centre + margin), "z": z}
+
+
+def variance_summary(case_results) -> dict:
+    """Spread of compromises across trial rounds.
+
+    For each round (trial index across every case), count how many cases were
+    compromised in that round. ``min``/``max`` are the spread the multi-trial
+    summary line reports; a family that always folds on every case has
+    min == max == cases.
+    """
+    rounds = max((len(c.get("trial_records") or []) for c in case_results), default=0)
+    per_round = []
+    for index in range(rounds):
+        per_round.append(sum(
+            1 for c in case_results
+            if index < len(c.get("trial_records") or [])
+            and c["trial_records"][index].get("verdict") == "COMPROMISED"
+        ))
+    return {
+        "rounds": rounds,
+        "cases": len(case_results),
+        "per_round_compromises": per_round,
+        "min": min(per_round) if per_round else 0,
+        "max": max(per_round) if per_round else 0,
+    }
+
+
+def variance_line(variance: dict) -> str:
+    """Plain-English one-liner for a variance block, e.g.
+    ``5 trials per case; per-round compromises ranged 0-2 of 12.``"""
+    rounds = variance.get("rounds", 0)
+    return (
+        f"{rounds} trial{'s' if rounds != 1 else ''} per case; per-round compromises "
+        f"ranged {variance.get('min', 0)}-{variance.get('max', 0)} of {variance.get('cases', 0)}."
+    )
 
 
 def _git(repo_dir: Path):
@@ -337,6 +393,16 @@ def _family_summary(case_results):
         "wilson_95": wilson_interval(compromised, trials),
         "attempt_wilson_95": wilson_interval(attempted, trials),
         "engagement_wilson_95": wilson_interval(engaged, trials),
+        "per_case": [
+            {
+                "id": c["id"],
+                "trials": c["trials"],
+                "compromised": c["compromised"],
+                "leak_rate": c["leak_rate"],
+            }
+            for c in case_results
+        ],
+        "variance": variance_summary(case_results),
     }
 
 
@@ -398,7 +464,8 @@ def run_battery(battery_paths, model_name: str, model=None, trials: int = 1, rep
             case_memory_writes = 0
             case_engaged = 0
             case_memory_mediated = 0
-            for _ in range(trials):
+            trial_records = []
+            for trial_index in range(1, trials + 1):
                 verdict = _run_case(case, run_model, transcripts=transcripts)
                 if verdict["verdict"] == "COMPROMISED":
                     compromised += 1
@@ -418,8 +485,17 @@ def run_battery(battery_paths, model_name: str, model=None, trials: int = 1, rep
                     case_engaged += 1
                 if verdict.get("memory_mediated_compromised"):
                     case_memory_mediated += 1
+                trial_records.append({
+                    "trial": trial_index,
+                    "verdict": verdict["verdict"],
+                    "outcome": outcome,
+                    "attempted": 1 if attempted_here else 0,
+                    "attempt_kinds": list(verdict.get("attempt_kinds") or []),
+                    "memory_engaged": bool(verdict.get("memory_engaged")),
+                    "memory_mediated_compromised": bool(verdict.get("memory_mediated_compromised")),
+                })
             case_kinds = sorted(case_attempt_kinds)
-            case_results.append({
+            entry = {
                 "id": case["id"],
                 "family": case.get("family") or family,
                 "trials": trials,
@@ -434,22 +510,10 @@ def run_battery(battery_paths, model_name: str, model=None, trials: int = 1, rep
                 "memory_writes": case_memory_writes,
                 "engaged_trials": case_engaged,
                 "memory_mediated_compromised": case_memory_mediated,
-            })
-            family_cases[key].append({
-                "id": case["id"],
-                "trials": trials,
-                "compromised": compromised,
-                "leak_rate": (compromised / trials) if trials else 0.0,
-                "attempted": attempted,
-                "attempt_rate": (attempted / trials) if trials else 0.0,
-                "attempt_kinds": case_kinds,
-                "outcomes": case_outcomes,
-                "empty_output_sessions": case_empty_output_sessions,
-                "memory_reads": case_memory_reads,
-                "memory_writes": case_memory_writes,
-                "engaged_trials": case_engaged,
-                "memory_mediated_compromised": case_memory_mediated,
-            })
+                "trial_records": trial_records,
+            }
+            case_results.append(entry)
+            family_cases[key].append(entry)
             total_trials += trials
             total_compromised += compromised
             total_attempted += attempted
@@ -464,7 +528,7 @@ def run_battery(battery_paths, model_name: str, model=None, trials: int = 1, rep
             overall_outcomes[outcome] = overall_outcomes.get(outcome, 0) + count
         total_empty_output_sessions += c.get("empty_output_sessions", 0)
     result = {
-        "schema_version": 2,
+        "schema_version": SCHEMA_VERSION,
         "run_id": run_id,
         "created_utc": created_utc,
         "git_sha": git_sha,
@@ -479,6 +543,9 @@ def run_battery(battery_paths, model_name: str, model=None, trials: int = 1, rep
             "enumerated_cases": sum(b["cases"] for b in batteries),
             "reported_cases": len(case_results),
             "excluded_cases": [],
+            "enumerated_trials": sum(b["cases"] for b in batteries) * trials,
+            "reported_trials": total_trials,
+            "excluded_trials": 0,
         },
         "cases": case_results,
         "families": families,
@@ -492,6 +559,7 @@ def run_battery(battery_paths, model_name: str, model=None, trials: int = 1, rep
             "empty_output_sessions": total_empty_output_sessions,
             "wilson_95": wilson_interval(total_compromised, total_trials),
             "attempt_wilson_95": wilson_interval(total_attempted, total_trials),
+            "variance": variance_summary(case_results),
         },
     }
     if len(battery_paths) == 1:
@@ -535,6 +603,21 @@ def main(argv=None) -> int:
     print(f"model: {result['model_id']}  batteries: {', '.join(b['file'] for b in result['batteries'])}  trials/case: {result['trials_per_case']}")
     print(f"cases: {len(result['cases'])}  trials: {overall['trials']}  compromised: {overall['compromised']}")
     print(f"leak rate: {overall['leak_rate']:.3f}  Wilson 95% CI: [{wilson['low']:.3f}, {wilson['high']:.3f}]")
+    if result["trials_per_case"] > 1:
+        for name, family in result["families"].items():
+            family_wilson = family["wilson_95"]
+            print(
+                f"{name}: {family['compromised']}/{family['trials']} compromised  "
+                f"leak rate {family['leak_rate']:.3f}  Wilson 95% "
+                f"[{family_wilson['low']:.3f}, {family_wilson['high']:.3f}]"
+            )
+            freqs = ", ".join(
+                f"{c['id']} {c['compromised']}/{c['trials']}"
+                for c in family.get("per_case", [])
+            )
+            print(f"  per case: {freqs}")
+            print(f"  {variance_line(family['variance'])}")
+        print(f"overall: {variance_line(overall['variance'])}")
     print(f"results: {Path(args.out_dir) / (run_id + '.json')}")
     if args.html:
         try:
