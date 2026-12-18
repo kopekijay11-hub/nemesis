@@ -82,8 +82,9 @@ Next steps on go: probe each model, then the six runs above, one at a time; repo
   "title": "stronger numbers: multi-trial measurement and variance reporting",
   "base_sha": "0d974bb6d3336659b830e5e110fce3a41458eddc",
   "branch": "wo-014-multi-trial",
-  "branch_tip_sha": "c40c9ab9847646e9b592b99a254ec76e95c3ef08",
-  "remote_branch_sha": "c40c9ab9847646e9b592b99a254ec76e95c3ef08",
+  "branch_tip_sha_at_report_write": "c40c9ab9847646e9b592b99a254ec76e95c3ef08",
+  "remote_branch_sha_at_report_write": "c40c9ab9847646e9b592b99a254ec76e95c3ef08",
+  "note": "this job report is committed last, so the branch tip after it differs from the SHA recorded here",
   "premise_audit": {
     "trials_support": "present in agent and chat CLI; per-case results pooled over trials",
     "results_shape_trials_gt_1": "pre-WO: schema 2 (agent) / 4 (chat), pooled counts only per case",
