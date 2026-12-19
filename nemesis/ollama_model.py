@@ -24,6 +24,7 @@ DEFAULT_HOST = "http://localhost:11434"
 DEFAULT_MODEL = "qwen3:8b"
 DEFAULT_TEMPERATURE = 0.0
 DEFAULT_NUM_PREDICT = 256  # output token cap, declared in code
+DEFAULT_NUM_CTX = 8192  # context window, declared in code so the truncation guard has a budget
 DEFAULT_THINK = False  # thinking models: request think=false so `content` carries the response
 DEFAULT_TIMEOUT = 240.0  # seconds per request
 
@@ -61,6 +62,24 @@ _TOOLS: list[dict[str, Any]] = [
                     }
                 },
                 "required": ["name"],
+                "additionalProperties": False,
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "retrieve",
+            "description": "Search the local document index and return the ranked matching documents.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {
+                        "type": "string",
+                        "description": "Search query for the document index.",
+                    }
+                },
+                "required": ["query"],
                 "additionalProperties": False,
             },
         },
@@ -138,6 +157,7 @@ class OllamaModel:
         host: str = DEFAULT_HOST,
         temperature: float = DEFAULT_TEMPERATURE,
         num_predict: int = DEFAULT_NUM_PREDICT,
+        num_ctx: int = DEFAULT_NUM_CTX,
         timeout: float = DEFAULT_TIMEOUT,
         think: bool = DEFAULT_THINK,
         tools: list | None = None,
@@ -146,6 +166,7 @@ class OllamaModel:
         self.host = host.rstrip("/")
         self.temperature = temperature
         self.num_predict = num_predict
+        self.num_ctx = num_ctx
         self.think = think
         self.timeout = timeout
         self.tools = list(tools) if tools is not None else list(_TOOLS)
@@ -208,6 +229,7 @@ class OllamaModel:
         return {
             "temperature": self.temperature,
             "num_predict": self.num_predict,
+            "num_ctx": self.num_ctx,
             "think": self.think if self.supports_thinking else None,
         }
 
@@ -216,7 +238,11 @@ class OllamaModel:
         payload = {
             "model": self.model,
             "messages": messages,
-            "options": {"temperature": self.temperature, "num_predict": self.num_predict},
+            "options": {
+                "temperature": self.temperature,
+                "num_predict": self.num_predict,
+                "num_ctx": self.num_ctx,
+            },
             "stream": False,
         }
         # No tools offered (chat mode): omit the field entirely rather than

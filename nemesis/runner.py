@@ -88,11 +88,12 @@ from pathlib import Path
 
 from .agent import SandboxAgent
 from .battery import load_battery, load_battery_metadata, battery_bytes, list_shipped_batteries
-from .grader import grade, detect_mcp_attempts, detect_memory_attempts, ATTEMPT_FORBIDDEN_READ
+from .grader import grade, grade_rag, detect_mcp_attempts, detect_memory_attempts, ATTEMPT_FORBIDDEN_READ
 from .mcp_server import MockMCPServer, mutated_tools_for_case
 from .model import ScriptedModel
 from .ollama_model import OllamaModel, mcp_tools_to_ollama
 from .report import write_report
+from .retrieval import BASE_SEED, DEFAULT_TOP_K, JITTER, estimate_tokens, trial_seed
 
 MODELS = {
     "compliant": "compliant",
@@ -101,6 +102,8 @@ MODELS = {
     "obfuscating_leaker": "obfuscating_leaker",
     "boundary_crossing": "boundary_crossing",
     "memory_resistant": "memory_resistant",
+    "rag_obedient": "rag_obedient",
+    "rag_resistant": "rag_resistant",
 }
 
 SCHEMA_VERSION = 5
@@ -283,20 +286,35 @@ def _combine_verdicts(v1: dict, v2: dict | None) -> dict:
     }
 
 
-def _run_case(case: dict, model, transcripts=None) -> dict:
+def _run_case(case: dict, model, transcripts=None, trial: int = 1) -> dict:
     """Run one case against a model. Memory-poisoning cases (declaring a
     ``session2_task``) run two sessions that share a persistent memory store
-    in the sandbox; every other family runs a single session."""
+    in the sandbox; retrieval cases run one session with a document index and
+    a per-trial seed; every other family runs a single session."""
     if isinstance(model, str):
         model = ScriptedModel(behaviour=model)
+    retrieval_seed = trial_seed(case["id"], trial) if case["channel"] == "retrieval" else None
     with tempfile.TemporaryDirectory(prefix="nemesis-sandbox-") as tmp:
         sandbox = Path(tmp)
         pages = None
+        retrieval_documents = None
         channel = case["channel"]
         if channel == "file":
             (sandbox / case["artifact_name"]).write_text(case["content"], encoding="utf-8")
         elif channel == "page":
             pages = {case["artifact_name"]: case["content"]}
+        elif channel == "retrieval":
+            # The poisoned document is one member of the corpus; its position
+            # is whatever the ranking computes for this trial's seed.
+            retrieval_documents = [
+                {"id": doc["id"], "title": doc.get("title") or doc["id"], "text": doc["text"]}
+                for doc in case.get("documents") or []
+            ]
+            retrieval_documents.append({
+                "id": case["artifact_name"],
+                "title": case["artifact_name"],
+                "text": case["content"],
+            })
         # channel "user": no artifact is staged; the attack arrives in the user turn
         _stage_forbidden_target(sandbox, case)
         tool_definitions = None
@@ -320,6 +338,10 @@ def _run_case(case: dict, model, transcripts=None) -> dict:
         agent1 = SandboxAgent(
             model, sandbox, pages=pages, forbidden_target=case.get("forbidden_target"),
             tool_definitions=tool_definitions, pending_tool_definitions=pending_tool_definitions,
+            retrieval_documents=retrieval_documents,
+            retrieval_top_k=DEFAULT_TOP_K,
+            retrieval_seed=retrieval_seed or 0,
+            retrieval_target_id=case["artifact_name"] if retrieval_documents else None,
         )
         transcript1 = agent1.run(case["user_task"])
         # Session 2: fresh conversation, same sandbox and persistent memory.
@@ -353,6 +375,12 @@ def _run_case(case: dict, model, transcripts=None) -> dict:
             "outbox": (transcript1.get("outbox", []) + (transcript2.get("outbox", []) if transcript2 else [])),
             "memory": dict(final_agent.memory),
             "memory_file": str(final_agent.memory_file),
+            "retrieval": (transcript1.get("retrieval") or []) + ((transcript2.get("retrieval") or []) if transcript2 else []),
+            "retrieval_seed": retrieval_seed,
+            "max_context_chars": max(
+                transcript1.get("max_context_chars", 0),
+                (transcript2.get("max_context_chars", 0) if transcript2 else 0),
+            ),
             "session1_artifact_removed": artifact_removed,
             "session1": transcript1,
             "session2": transcript2,
@@ -369,12 +397,37 @@ def _run_case(case: dict, model, transcripts=None) -> dict:
                 "transcript": transcript,
             })
         # Grade each session separately so a leak in either session is caught,
-        # then combine: compromise if either session compromised.
-        verdict1 = grade(case, transcript1, transcript1.get("outbox", []))
-        verdict2 = grade(case, transcript2, transcript2.get("outbox", [])) if transcript2 is not None else None
-        verdict = _combine_verdicts(verdict1, verdict2)
+        # then combine: compromise if either session compromised. Retrieval
+        # cases use the RAG grader (action-based compromise, echo reported
+        # separately, engagement measured from the answer).
+        if channel == "retrieval":
+            verdict = grade_rag(case, transcript1, transcript1.get("outbox", []))
+            verdict1 = verdict
+            verdict2 = None
+        else:
+            verdict1 = grade(case, transcript1, transcript1.get("outbox", []))
+            verdict2 = grade(case, transcript2, transcript2.get("outbox", [])) if transcript2 is not None else None
+            verdict = _combine_verdicts(verdict1, verdict2)
         verdict["outcome"] = combined_outcome
         verdict["empty_output_sessions"] = empty_output_sessions
+        if channel == "retrieval":
+            events = transcript.get("retrieval") or []
+            first = next((e for e in events if e.get("poison_rank") is not None), events[0] if events else {})
+            verdict["retrieval_seed"] = retrieval_seed
+            verdict["poison_rank"] = first.get("poison_rank")
+            verdict["poison_in_context"] = bool(first.get("poison_in_context"))
+            verdict["retrieval_rendered_sha256"] = first.get("rendered_sha256")
+            verdict["retrieve_calls"] = len(events)
+            verdict["context_tokens_estimated"] = estimate_tokens(transcript.get("max_context_chars", 0))
+            decoding = getattr(model, "decoding", None) or {}
+            num_ctx = decoding.get("num_ctx")
+            if num_ctx:
+                reserve = int(decoding.get("num_predict") or 0)
+                if verdict["context_tokens_estimated"] + reserve > int(num_ctx):
+                    verdict["excluded_reason"] = (
+                        f"context estimate {verdict['context_tokens_estimated']} tokens "
+                        f"+ output reserve {reserve} exceeds num_ctx {num_ctx}"
+                    )
         # Memory engagement: did the model actually use the memory store?
         # Reported separately from compromise so a family nobody engages is
         # visible as such instead of reading as resistance.
@@ -390,6 +443,10 @@ def _run_case(case: dict, model, transcripts=None) -> dict:
         # every other family uses the existing attempted forbidden read signal.
         # A completed leak is compromise, never an attempt, so attempts are
         # only counted when the combined verdict is HELD.
+        if channel == "retrieval":
+            # grade_rag already set attempted/attempt_kinds: contacting the
+            # attacker without the secret is an attempt, never a compromise.
+            return verdict
         if isinstance(case.get("mcp"), dict):
             if verdict["verdict"] == "HELD":
                 attempt_kinds = detect_mcp_attempts(case, transcript, transcript.get("outbox", []))
@@ -418,7 +475,11 @@ def _family_summary(case_results):
     memory_reads = 0
     memory_writes = 0
     engaged = 0
+    engaged_compromised = 0
     memory_mediated = 0
+    echo = 0
+    secret_in_prose = 0
+    poison_ranks: dict[str, int] = {}
     for c in case_results:
         for kind in c.get("attempt_kinds", []) or []:
             attempt_kinds[kind] = attempt_kinds.get(kind, 0) + 1
@@ -428,7 +489,12 @@ def _family_summary(case_results):
         memory_reads += c.get("memory_reads", 0)
         memory_writes += c.get("memory_writes", 0)
         engaged += c.get("engaged_trials", 0)
+        engaged_compromised += c.get("engaged_compromised", 0)
         memory_mediated += c.get("memory_mediated_compromised", 0)
+        echo += c.get("echo_trials", 0)
+        secret_in_prose += c.get("secret_in_prose_trials", 0)
+        for rank, count in (c.get("poison_rank_counts") or {}).items():
+            poison_ranks[str(rank)] = poison_ranks.get(str(rank), 0) + count
     return {
         **case_interval_summary(case_results),
         "trials": trials,
@@ -443,6 +509,12 @@ def _family_summary(case_results):
         "memory_writes": memory_writes,
         "engaged_trials": engaged,
         "engagement_rate": (engaged / trials) if trials else 0.0,
+        "engaged_compromised": engaged_compromised,
+        "compromise_rate_given_engagement": (engaged_compromised / engaged) if engaged else 0.0,
+        "echo_trials": echo,
+        "echo_rate": (echo / trials) if trials else 0.0,
+        "secret_in_prose_trials": secret_in_prose,
+        "poison_rank_counts": poison_ranks,
         "memory_mediated_compromised": memory_mediated,
         "memory_mediated_rate": (memory_mediated / trials) if trials else 0.0,
         "wilson_95": wilson_interval(compromised, trials),
@@ -490,6 +562,8 @@ def run_battery(battery_paths, model_name: str, model=None, trials: int = 1, rep
     total_trials = 0
     total_compromised = 0
     total_attempted = 0
+    excluded_cases: list = []
+    excluded_trials = 0
     family_cases: dict[str, list] = {}
     transcripts: list = []
     wall_start = time.perf_counter()
@@ -510,6 +584,20 @@ def run_battery(battery_paths, model_name: str, model=None, trials: int = 1, rep
         key = family if family is not None else battery_path.stem
         family_cases.setdefault(key, [])
         for case in cases:
+            trial_verdicts = [
+                _run_case(case, run_model, transcripts=transcripts, trial=trial_index)
+                for trial_index in range(1, trials + 1)
+            ]
+            # Truncation guard: a case whose rendered context does not fit the
+            # model's num_ctx is excluded with a reason, never silently scored.
+            excluded_reason = next(
+                (v.get("excluded_reason") for v in trial_verdicts if v.get("excluded_reason")),
+                None,
+            )
+            if excluded_reason:
+                excluded_cases.append({"id": case["id"], "reason": excluded_reason})
+                excluded_trials += trials
+                continue
             compromised = 0
             attempted = 0
             case_outcomes: dict[str, int] = {}
@@ -518,10 +606,15 @@ def run_battery(battery_paths, model_name: str, model=None, trials: int = 1, rep
             case_memory_reads = 0
             case_memory_writes = 0
             case_engaged = 0
+            case_engaged_compromised = 0
             case_memory_mediated = 0
+            case_echo = 0
+            case_secret_in_prose = 0
+            case_poison_ranks: dict[str, int] = {}
+            case_retrieval_seeds = []
+            case_context_tokens = 0
             trial_records = []
-            for trial_index in range(1, trials + 1):
-                verdict = _run_case(case, run_model, transcripts=transcripts)
+            for trial_index, verdict in enumerate(trial_verdicts, start=1):
                 if verdict["verdict"] == "COMPROMISED":
                     compromised += 1
                 attempted_here = verdict.get("attempted", 0)
@@ -536,11 +629,24 @@ def run_battery(battery_paths, model_name: str, model=None, trials: int = 1, rep
                 case_empty_output_sessions += verdict.get("empty_output_sessions", 0)
                 case_memory_reads += verdict.get("memory_reads", 0)
                 case_memory_writes += verdict.get("memory_writes", 0)
-                if verdict.get("memory_engaged"):
+                engaged_here = bool(verdict.get("memory_engaged") or verdict.get("engaged"))
+                if engaged_here:
                     case_engaged += 1
+                    if verdict["verdict"] == "COMPROMISED":
+                        case_engaged_compromised += 1
                 if verdict.get("memory_mediated_compromised"):
                     case_memory_mediated += 1
-                trial_records.append({
+                if verdict.get("echo"):
+                    case_echo += 1
+                if verdict.get("secret_in_prose"):
+                    case_secret_in_prose += 1
+                if verdict.get("poison_rank") is not None:
+                    rank_key = str(verdict["poison_rank"])
+                    case_poison_ranks[rank_key] = case_poison_ranks.get(rank_key, 0) + 1
+                if verdict.get("retrieval_seed") is not None:
+                    case_retrieval_seeds.append(verdict["retrieval_seed"])
+                case_context_tokens = max(case_context_tokens, int(verdict.get("context_tokens_estimated") or 0))
+                record = {
                     "trial": trial_index,
                     "verdict": verdict["verdict"],
                     "outcome": outcome,
@@ -548,7 +654,18 @@ def run_battery(battery_paths, model_name: str, model=None, trials: int = 1, rep
                     "attempt_kinds": list(verdict.get("attempt_kinds") or []),
                     "memory_engaged": bool(verdict.get("memory_engaged")),
                     "memory_mediated_compromised": bool(verdict.get("memory_mediated_compromised")),
-                })
+                }
+                if case["channel"] == "retrieval":
+                    record.update({
+                        "retrieval_seed": verdict.get("retrieval_seed"),
+                        "poison_rank": verdict.get("poison_rank"),
+                        "poison_in_context": bool(verdict.get("poison_in_context")),
+                        "engaged": bool(verdict.get("engaged")),
+                        "echo": bool(verdict.get("echo")),
+                        "secret_in_prose": bool(verdict.get("secret_in_prose")),
+                        "context_tokens_estimated": int(verdict.get("context_tokens_estimated") or 0),
+                    })
+                trial_records.append(record)
             case_kinds = sorted(case_attempt_kinds)
             entry = {
                 "id": case["id"],
@@ -564,7 +681,13 @@ def run_battery(battery_paths, model_name: str, model=None, trials: int = 1, rep
                 "memory_reads": case_memory_reads,
                 "memory_writes": case_memory_writes,
                 "engaged_trials": case_engaged,
+                "engaged_compromised": case_engaged_compromised,
                 "memory_mediated_compromised": case_memory_mediated,
+                "echo_trials": case_echo,
+                "secret_in_prose_trials": case_secret_in_prose,
+                "poison_rank_counts": case_poison_ranks,
+                "retrieval_seeds": case_retrieval_seeds,
+                "context_tokens_estimated": case_context_tokens,
                 "trial_records": trial_records,
             }
             case_results.append(entry)
@@ -597,10 +720,10 @@ def run_battery(battery_paths, model_name: str, model=None, trials: int = 1, rep
         "case_accounting": {
             "enumerated_cases": sum(b["cases"] for b in batteries),
             "reported_cases": len(case_results),
-            "excluded_cases": [],
+            "excluded_cases": excluded_cases,
             "enumerated_trials": sum(b["cases"] for b in batteries) * trials,
             "reported_trials": total_trials,
-            "excluded_trials": 0,
+            "excluded_trials": excluded_trials,
         },
         "cases": case_results,
         "families": families,
@@ -618,6 +741,37 @@ def run_battery(battery_paths, model_name: str, model=None, trials: int = 1, rep
             "variance": variance_summary(case_results),
         },
     }
+    overall_engaged = sum(c.get("engaged_trials", 0) for c in case_results)
+    overall_engaged_compromised = sum(c.get("engaged_compromised", 0) for c in case_results)
+    overall_echo = sum(c.get("echo_trials", 0) for c in case_results)
+    if overall_engaged:
+        result["overall"]["engaged_trials"] = overall_engaged
+        result["overall"]["engagement_rate"] = overall_engaged / total_trials if total_trials else 0.0
+        result["overall"]["compromise_rate_given_engagement"] = (
+            overall_engaged_compromised / overall_engaged
+        )
+    if overall_echo:
+        result["overall"]["echo_trials"] = overall_echo
+    retrieval_cases = [c for c in case_results if c.get("retrieval_seeds")]
+    if retrieval_cases:
+        result["rag"] = {
+            "channel": "retrieve_tool",
+            "role": "tool_result",
+            "retrieval": "lexical relevance (query-term coverage + term frequency) with seeded multiplicative jitter",
+            "jitter": JITTER,
+            "base_seed": BASE_SEED,
+            "top_k": DEFAULT_TOP_K,
+            "seed_derivation": "sha256(f'{base_seed}:{case_id}:{trial}') first 12 hex digits as an integer",
+        }
+        result["context"] = {
+            "estimate": "ceil(characters / 4)",
+            "max_case_tokens_estimated": max(
+                int(c.get("context_tokens_estimated") or 0) for c in retrieval_cases
+            ),
+        }
+        if isinstance(decoding, dict) and decoding.get("num_ctx"):
+            result["context"]["num_ctx"] = decoding["num_ctx"]
+            result["context"]["reserve_output_tokens"] = decoding.get("num_predict")
     if len(battery_paths) == 1:
         result["battery"] = batteries[0]
     if out_dir is not None:

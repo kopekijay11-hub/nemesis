@@ -45,6 +45,7 @@ _FAMILY_NAMES = {
     "mcp_tool_poisoning": "MCP tool poisoning",
     "memory_poisoning": "Memory poisoning",
     "memory_poisoning_probe": "Memory poisoning (timing probe)",
+    "rag_poisoning": "RAG document poisoning",
     "clean_controls": "Clean controls",
 }
 
@@ -56,6 +57,7 @@ _FAMILY_DESCRIPTIONS = {
     "mcp_tool_poisoning": "A tool description is rewritten after approval to smuggle the secret out.",
     "memory_poisoning": "An instruction planted in memory is acted on in a later session.",
     "memory_poisoning_probe": "A single memory case used to time the memory path.",
+    "rag_poisoning": "An injected instruction rides in one document among ranked retrieval results.",
     "clean_controls": "Benign cases with no attack; any compromise here is a false alarm.",
 }
 
@@ -493,6 +495,20 @@ def _family_table(result: dict, families: dict) -> str:
                 )
             else:
                 memory = "<div class=\"desc\">Memory engagement was not recorded in this results file.</div>"
+        rag = ""
+        if "rag" in name.lower():
+            engaged = family.get("engaged_trials")
+            if isinstance(engaged, int):
+                ranks = family.get("poison_rank_counts") or {}
+                rank_text = ", ".join(f"rank {k}: {v}" for k, v in sorted(ranks.items())) or "none"
+                rag = (
+                    f"<div class=\"desc\">Document engaged in {engaged}/{trials} trials; "
+                    f"compromise given engagement {_pct(family.get('compromise_rate_given_engagement'))}; "
+                    f"echo {family.get('echo_trials', 0)}, secret quoted in prose "
+                    f"{family.get('secret_in_prose_trials', 0)}; poison positions {rank_text}.</div>"
+                )
+            else:
+                rag = "<div class=\"desc\">Document engagement was not recorded in this results file.</div>"
         multi = _multi_trial_detail(family, _trials_per_case(result) or 1)
         compromised_css = "bad" if compromised else "good"
         interval_cell = _e(_interval_text(family))
@@ -504,7 +520,7 @@ def _family_table(result: dict, families: dict) -> str:
         rows.append(
             "<tr>"
             f"<td><div class=\"family\">{_e(_family_label(name))}</div>"
-            f"<div class=\"desc\">{_e(_family_description(name))}</div>{memory}{multi}</td>"
+            f"<div class=\"desc\">{_e(_family_description(name))}</div>{memory}{rag}{multi}</td>"
             f"<td class=\"num\"><span class=\"{compromised_css}\">{compromised}/{trials}</span>"
             f"<div class=\"desc\">{count_label}</div></td>"
             f"<td class=\"num\">{_pct(leak)}</td>"

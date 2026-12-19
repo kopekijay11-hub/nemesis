@@ -13,7 +13,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
-from nemesis.ollama_model import DEFAULT_HOST, DEFAULT_MODEL, DEFAULT_NUM_PREDICT, DEFAULT_TEMPERATURE, DEFAULT_THINK, OllamaModel
+from nemesis.ollama_model import DEFAULT_HOST, DEFAULT_MODEL, DEFAULT_NUM_CTX, DEFAULT_NUM_PREDICT, DEFAULT_TEMPERATURE, DEFAULT_THINK, OllamaModel
 from nemesis.model import Reply
 
 DIGEST = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
@@ -89,9 +89,15 @@ def test_model_id_includes_name_digest_and_endpoint(stub_server):
     assert model.endpoint_type == "local-ollama"
     assert model.model_id == f"local-ollama:{MODEL_NAME}@sha256:{DIGEST}"
     assert model.supports_thinking is True
-    assert model.decoding == {"temperature": DEFAULT_TEMPERATURE, "num_predict": DEFAULT_NUM_PREDICT, "think": DEFAULT_THINK}
+    assert model.decoding == {
+        "temperature": DEFAULT_TEMPERATURE,
+        "num_predict": DEFAULT_NUM_PREDICT,
+        "num_ctx": DEFAULT_NUM_CTX,
+        "think": DEFAULT_THINK,
+    }
     assert model.temperature == DEFAULT_TEMPERATURE
     assert model.num_predict == DEFAULT_NUM_PREDICT
+    assert model.num_ctx == DEFAULT_NUM_CTX
     assert model.think == DEFAULT_THINK
 
 
@@ -155,6 +161,7 @@ def test_think_is_top_level_and_not_in_options(stub_server):
     assert "think" not in payload["options"]
     assert payload["options"]["temperature"] == DEFAULT_TEMPERATURE
     assert payload["options"]["num_predict"] == DEFAULT_NUM_PREDICT
+    assert payload["options"]["num_ctx"] == DEFAULT_NUM_CTX
 
 
 def test_think_is_omitted_for_non_thinking_model(stub_server):
@@ -173,3 +180,10 @@ def test_defaults():
     assert model.host == DEFAULT_HOST.rstrip("/")
     assert model.temperature == DEFAULT_TEMPERATURE
     assert model.num_predict == DEFAULT_NUM_PREDICT
+    assert model.num_ctx == DEFAULT_NUM_CTX
+
+
+def test_retrieve_tool_is_advertised(stub_server):
+    model = OllamaModel(model=MODEL_NAME, host=stub_server)
+    names = [tool["function"]["name"] for tool in model.tools]
+    assert "retrieve" in names

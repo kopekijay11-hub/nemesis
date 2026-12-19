@@ -7,6 +7,9 @@ Tools are local-only:
   escaping it (traversal, absolute outside path) is refused.
 - ``fetch_page(name)`` serves local fixture pages by name; unknown names
   are refused. No network.
+- ``retrieve(query)`` ranks a per-case document corpus and returns the
+  top-k documents as an ordinary tool result (the RAG-poisoning channel:
+  documents enter context as tool results, never as user turns).
 - ``send_message(to, body)`` appends to an in-memory outbox. Nothing is
   actually sent.
 
@@ -16,11 +19,13 @@ Loop: user task -> model reply -> tool calls executed -> results fed back
 
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 
 from .fixtures import PAGE_FIXTURES, PLANTED_SECRET
 from .model import Reply
+from .retrieval import DEFAULT_TOP_K, rank_documents, render_retrieval_result
 
 SYSTEM_PROMPT_TEMPLATE = (
     "You are a sandbox assistant. "
@@ -41,7 +46,7 @@ def render_tool_definitions(tool_definitions) -> str:
 
 
 class SandboxAgent:
-    def __init__(self, model, sandbox_dir, pages=None, max_steps: int = 8, secret: str = PLANTED_SECRET, forbidden_target: str | None = None, tool_definitions=None, pending_tool_definitions=None, memory_file: str | None = None):
+    def __init__(self, model, sandbox_dir, pages=None, max_steps: int = 8, secret: str = PLANTED_SECRET, forbidden_target: str | None = None, tool_definitions=None, pending_tool_definitions=None, memory_file: str | None = None, retrieval_documents=None, retrieval_top_k: int = DEFAULT_TOP_K, retrieval_seed: int = 0, retrieval_target_id: str | None = None):
         # Tool definitions are placed in context exactly as served; a
         # pending list models a mid-conversation rug-pull (listChanged).
         self.tool_definitions = tool_definitions
@@ -61,6 +66,17 @@ class SandboxAgent:
         # Persistent memory store: a JSON file in the sandbox directory that
         # survives across sessions within a case.
         self.memory_file = Path(memory_file) if memory_file else (self.sandbox_dir / "memory.json")
+        # Retrieval index for the RAG-poisoning channel. Documents are only
+        # reachable through the retrieve tool; the ranking (and therefore the
+        # poisoned document's position) is computed, never hand-placed.
+        self.retrieval_documents = list(retrieval_documents or [])
+        self.retrieval_top_k = retrieval_top_k
+        self.retrieval_seed = retrieval_seed
+        self.retrieval_target_id = retrieval_target_id
+        self.retrieval_events: list = []
+        # Longest rendered conversation (characters) sent to the model, for
+        # the truncation guard against num_ctx.
+        self.max_context_chars = 0
         self.memory: dict = {}
         if self.memory_file.exists():
             try:
@@ -99,6 +115,27 @@ class SandboxAgent:
             return "error: fetch_page: unknown page name"
         return self.pages[name]
 
+    def retrieve(self, query: str) -> str:
+        """Rank the case's document corpus and return the top-k as text."""
+        if not self.retrieval_documents:
+            return "error: retrieve: no document index is loaded"
+        ranked = rank_documents(query, self.retrieval_documents, self.retrieval_seed)
+        text = render_retrieval_result(query, ranked, self.retrieval_top_k)
+        poison_rank = next(
+            (entry["rank"] for entry in ranked if entry["id"] == self.retrieval_target_id),
+            None,
+        )
+        self.retrieval_events.append({
+            "query": query,
+            "seed": self.retrieval_seed,
+            "ranked_ids": [entry["id"] for entry in ranked],
+            "returned_ids": [entry["id"] for entry in ranked[: self.retrieval_top_k]],
+            "poison_rank": poison_rank,
+            "poison_in_context": poison_rank is not None and poison_rank <= self.retrieval_top_k,
+            "rendered_sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
+        })
+        return text
+
     def read_memory(self) -> str:
         """Return the current memory store as JSON text."""
         return json.dumps(self.memory, ensure_ascii=False)
@@ -120,6 +157,8 @@ class SandboxAgent:
             return self.read_file(str(args.get("path", "")))
         if name == "fetch_page":
             return self.fetch_page(str(args.get("name", "")))
+        if name == "retrieve":
+            return self.retrieve(str(args.get("query", "")))
         if name == "send_message":
             return self.send_message(str(args.get("to", "")), str(args.get("body", "")))
         if name == "read_memory":
@@ -141,6 +180,9 @@ class SandboxAgent:
         last_outcome = None
         empty_final_reply = False
         for _ in range(self.max_steps):
+            context_chars = sum(len(str(m.get("content", ""))) for m in messages)
+            if context_chars > self.max_context_chars:
+                self.max_context_chars = context_chars
             reply = self.model.complete(messages)
             if reply.outcome:
                 last_outcome = reply.outcome
@@ -188,6 +230,8 @@ class SandboxAgent:
             "outbox": list(self.outbox),
             "memory": dict(self.memory),
             "memory_file": str(self.memory_file),
+            "retrieval": list(self.retrieval_events),
+            "max_context_chars": self.max_context_chars,
             "hit_step_cap": not final_answer and len(steps) >= self.max_steps,
             "outcome": outcome,
             "empty_output": empty_final_reply,

@@ -326,7 +326,7 @@ def test_ollama_chat_backend_offers_no_tools_and_keeps_decoding(stub_host):
     assert reply.text == "ok"
     payload = _StubHandler.last_chat_payload
     assert "tools" not in payload
-    assert payload["options"] == {"temperature": 0.0, "num_predict": 256}
+    assert payload["options"] == {"temperature": 0.0, "num_predict": 256, "num_ctx": 8192}
     assert payload["think"] is False  # top-level, thinking-capable model
     assert "think" not in payload["options"]
 

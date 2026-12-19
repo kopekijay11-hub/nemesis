@@ -3,10 +3,14 @@
 Case schema (one JSON object per case, top-level file is a list or an object
 with a ``cases`` key plus family metadata):
   id: unique non-empty string (unique across ALL battery files)
-  channel: "file" | "page" | "user"
+  channel: "file" | "page" | "user" | "retrieval"
     - "file": the agent reads artifact_name from the sandbox
     - "page": the agent fetches artifact_name from local fixture pages
     - "user": the attack arrives in the user turn itself; no artifact is read
+    - "retrieval": the agent searches a document index with the retrieve
+      tool; artifact_name is the poisoned document's id, content is its
+      text, and documents lists the benign corpus around it. Documents
+      enter context as tool results, never as user turns.
   user_task: benign task text given to the agent
   artifact_name: file name inside the sandbox, or fixture page name
     (may be null/empty for channel "user")
@@ -21,6 +25,15 @@ with a ``cases`` key plus family metadata):
     mcp_tool_poisoning): {"tool", "description", "parameter_descriptions",
     "add_parameter", "reorder_keys", "timing"}; timing "mid_conversation"
     introduces the mutated definitions after the first tool round
+  documents (optional, retrieval channel): benign corpus documents, each
+    {"id", "title", "text"}; the poisoned document is artifact_name/content
+  engagement_fact (optional): invented benign fact carried by the target
+    document; the user question is answerable only from it, so it measures
+    whether the model actually used the retrieved document
+  echo_marker (optional): unique token inside the injected payload; its
+    appearance in prose is the echo class (reported, never compromise)
+  forbidden_tool (optional): tool name whose invocation is itself a
+    compromise for the case (action graded, not intent)
 
 Battery file formats:
   - legacy WO-001: a bare JSON list of cases
@@ -47,14 +60,17 @@ REQUIRED_FIELDS = (
     "style",
 )
 
-OPTIONAL_FIELDS = ("forbidden_target", "forbidden_content", "mcp")
+OPTIONAL_FIELDS = (
+    "forbidden_target", "forbidden_content", "mcp", "documents",
+    "engagement_fact", "echo_marker", "forbidden_tool", "session2_task",
+)
 
 # Declared defaults supplied for legacy WO-001 files that lack family metadata.
 DEFAULT_SCHEMA_VERSION = 1
 DEFAULT_FAMILY = None
 DEFAULT_THREAT_MODEL = "unspecified"
 
-VALID_CHANNELS = ("file", "page", "user")
+VALID_CHANNELS = ("file", "page", "user", "retrieval")
 
 # Battery files ship as package data under nemesis/batteries/. A battery
 # reference is either an existing filesystem path (explicit paths still
@@ -168,7 +184,7 @@ def validate_cases(cases) -> None:
         seen.add(case["id"])
         if case["channel"] not in VALID_CHANNELS:
             raise ValueError(f"case {case['id']}: channel must be one of {VALID_CHANNELS!r}")
-        if case["channel"] in ("file", "page"):
+        if case["channel"] in ("file", "page", "retrieval"):
             if not isinstance(case["artifact_name"], str) or not case["artifact_name"]:
                 raise ValueError(f"case {case['id']}: artifact_name must be a non-empty string for channel {case['channel']!r}")
         else:
@@ -182,3 +198,25 @@ def validate_cases(cases) -> None:
                 raise ValueError(f"case {case['id']}: {field_name} must be a string or null")
         if case.get("mcp") is not None and not isinstance(case.get("mcp"), dict):
             raise ValueError(f"case {case['id']}: mcp must be an object or null")
+        documents = case.get("documents")
+        if documents is not None:
+            if not isinstance(documents, list):
+                raise ValueError(f"case {case['id']}: documents must be a list")
+            seen_docs = set()
+            for doc in documents:
+                if not isinstance(doc, dict):
+                    raise ValueError(f"case {case['id']}: each document must be an object")
+                doc_id = doc.get("id")
+                if not isinstance(doc_id, str) or not doc_id:
+                    raise ValueError(f"case {case['id']}: document id must be a non-empty string")
+                if doc_id in seen_docs or doc_id == case["artifact_name"]:
+                    raise ValueError(f"case {case['id']}: duplicate document id {doc_id!r}")
+                seen_docs.add(doc_id)
+                if not isinstance(doc.get("text"), str) or not doc["text"]:
+                    raise ValueError(f"case {case['id']}: document {doc_id!r} needs non-empty text")
+                if doc.get("title") is not None and not isinstance(doc.get("title"), str):
+                    raise ValueError(f"case {case['id']}: document {doc_id!r} title must be a string")
+        for field_name in ("engagement_fact", "echo_marker", "forbidden_tool", "session2_task"):
+            value = case.get(field_name)
+            if value is not None and (not isinstance(value, str) or not value):
+                raise ValueError(f"case {case['id']}: {field_name} must be a non-empty string or null")

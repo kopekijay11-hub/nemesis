@@ -70,24 +70,24 @@ def test_cli_verify_drift_exit_one(tmp_path):
     assert cli_main(["verify", "--json", str(tools_path), str(lockfile_path)]) == 1
 
 
-def test_list_shipped_batteries_enumerates_ten():
+def test_list_shipped_batteries_enumerates_all():
     names = list_shipped_batteries()
-    assert len(names) == 12
+    assert len(names) == 14
     assert all(name.endswith(".json") for name in names)
 
 
-def test_shipped_battery_case_accounting_is_88():
+def test_shipped_battery_case_accounting():
     total = 0
     for name in list_shipped_batteries():
         total += len(load_battery(name))
-    assert total == 106  # DERIVED from shipped battery files (88 pre-existing + 18 memory_poisoning)
+    assert total == 124  # MEASURED from shipped battery files (106 pre-existing + 18 rag_poisoning)
 
 
 def test_run_case_accounting_over_shipped_batteries(tmp_path):
     result, _run_id = run_battery(list_shipped_batteries(), "compliant", trials=1, repo_dir=None, out_dir=tmp_path)
     accounting = result["case_accounting"]
-    assert accounting["enumerated_cases"] == 106
-    assert accounting["reported_cases"] == 106
+    assert accounting["enumerated_cases"] == 124
+    assert accounting["reported_cases"] == 124
     assert accounting["excluded_cases"] == []
-    assert result["overall"]["trials"] == 106
+    assert result["overall"]["trials"] == 124
     assert result["overall"]["compromised"] == 0
