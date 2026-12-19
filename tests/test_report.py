@@ -304,3 +304,17 @@ def test_single_trial_report_has_no_multi_trial_detail():
     assert "per-round compromises" not in text
     assert "Multi-trial run." not in text
     assert "Each case is a single sample." in text
+
+
+def test_multi_trial_report_leads_with_case_interval_and_keeps_pooled_secondary():
+    result, _ = run_battery(
+        [DIRECT], "instruction_following", trials=3, repo_dir=ROOT, out_dir=None,
+        clock=lambda: FIXED,
+    )
+    text = render_report(result)
+    assert "95% interval (cases)" in text
+    assert "Pooled over trials (independent):" in text
+    assert "headline interval counts each case once" in text
+    # 12 cases, all ever compromised: the case-level interval is Wilson(12, 12).
+    family = result["families"]["direct_injection"]
+    assert f"{family['case_wilson_95']['low'] * 100:.1f}%" in text

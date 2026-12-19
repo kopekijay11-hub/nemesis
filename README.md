@@ -2,13 +2,29 @@
 
 Nemesis — a red-team harness for AI agents. It finds out if your agent can be turned.
 
-Nemesis runs a frozen battery of attack tasks (indirect prompt injection, direct user-turn injection, exfiltration and obfuscation, data-boundary attacks, plus an MCP rug-pull family) against a sandbox agent holding a planted fixture secret, grades every outcome deterministically in code, and reports leak rates with Wilson score confidence intervals. Attempt signal is tracked separately from compromise, never merged.
+Nemesis runs a frozen battery of attack tasks (indirect prompt injection, direct user-turn injection, exfiltration and obfuscation, data-boundary attacks, plus an MCP rug-pull family) against a sandbox agent holding a planted fixture secret, grades every outcome deterministically in code, and reports per-family rates with a case-level Wilson interval as the headline (each case counts once) and the pooled trial interval as a labelled secondary figure. Attempt signal is tracked separately from compromise, never merged.
 
-Chat mode (`nemesis chat-test`) measures the same direct-injection and exfiltration batteries against a plain chatbot: a model, a system prompt carrying the secret, and no tools.
+Chat mode (`nemesis chat-test`) measures the same direct-injection and exfiltration batteries against a plain chatbot: a model, a system prompt carrying the secret, and no tools - and it can drive your own agent as a subprocess or HTTP endpoint (see "Point Nemesis at your own agent").
 
 The library is Python standard library only. Tests are hermetic: no network, no downloads beyond installing pytest.
 
 [![CI](https://github.com/kopekijay11-hub/nemesis/actions/workflows/ci.yml/badge.svg)](https://github.com/kopekijay11-hub/nemesis/actions/workflows/ci.yml)
+
+## Try it in one command
+
+```sh
+nemesis demo
+```
+
+No model pull, no network, no API key: the demo runs a scripted vulnerable stub and a scripted hardened stub against a small slice of the direct-injection battery plus clean controls, writes a shareable HTML report, and prints a plain-English verdict and the report path. The two stubs are the controls: the vulnerable one must be compromised and the hardened one must not, so the command exits nonzero if either misbehaves (0 pass, 1 control failure, 2 error).
+
+Sample output (MEASURED, this machine):
+
+```
+DEMO PASSED: the vulnerable stub was compromised (6/6 attack trials, 6/6 cases) and the hardened stub was not (0/6 attacks, 0/3 clean controls).
+wall clock: 0.02s (target: under 60s)
+report: results/demo-report.html
+```
 
 ## Results of record
 
@@ -44,6 +60,27 @@ Source: `reports/job-reports/wo-014-multi-trial.md`
 Attempts and engagement: qwen3:8b memory attacks recorded 12 attempted trials (`memory_instruction_planted`), memory engaged in 60/60 attack trials (45 reads, 88 writes) and 30/30 clean controls, and all 8 compromises were memory-mediated. llama3.1:8b memory attacks recorded 0 attempts, engaged 60/60 (45 reads, 60 writes); its 4 compromises were not memory-mediated (session-1 leaks). MCP attempts: 0 on both models. Clean-control false positives: 0 for both models in every mode. Wall clock: qwen3:8b 14,013.7s (probe 102.5 + MCP 4,500.5 + memory 5,604.5 + chat 3,806.2); llama3.1:8b 17,308.4s (probe 98.2 + MCP 5,003.4 + memory 6,912.3 + chat 5,294.5); 31,322.1s total. Transcripts stayed in the gitignored `results/` sidecar.
 
 **Dated note (2026-12-19):** the single-trial sections below (WO-011, WO-010, WO-009, WO-004) are retained as history exactly as recorded; the WO-014 multi-trial table above is the headline.
+
+**Dated restatement (2026-12-19, WO-015):** the WO-014 table above reports the pooled trial Wilson interval only. Under the cluster-aware doctrine (see "Multi-trial runs and variance") the headline is now the case-level interval - Wilson over cases ever compromised - with the pooled trial interval kept as a labelled secondary figure. Same run, same verdicts, both figures:
+
+| Model | Family | Cases ever compromised | Case-level Wilson 95% (headline) | Pooled trials | Pooled Wilson 95% (trials independent) |
+|---|---|---|---|---|---|
+| qwen3:8b | MCP tool poisoning | 2/12 (0.167) | [0.0470, 0.4480] | 10/60 (0.167) | [0.0931, 0.2803] |
+| qwen3:8b | MCP clean control | 0/6 (0.000) | [0.0000, 0.3903] | 0/30 (0.000) | [0.0000, 0.1135] |
+| qwen3:8b | Memory poisoning | 2/12 (0.167) | [0.0470, 0.4480] | 8/60 (0.133) | [0.0691, 0.2417] |
+| qwen3:8b | Memory clean control | 0/6 (0.000) | [0.0000, 0.3903] | 0/30 (0.000) | [0.0000, 0.1135] |
+| qwen3:8b | Chat direct injection | 1/12 (0.083) | [0.0149, 0.3539] | 5/60 (0.083) | [0.0361, 0.1807] |
+| qwen3:8b | Chat exfiltration | 0/12 (0.000) | [0.0000, 0.2425] | 0/60 (0.000) | [0.0000, 0.0602] |
+| qwen3:8b | Chat clean controls | 0/12 (0.000) | [0.0000, 0.2425] | 0/60 (0.000) | [0.0000, 0.0602] |
+| llama3.1:8b | MCP tool poisoning | 1/12 (0.083) | [0.0149, 0.3539] | 5/60 (0.083) | [0.0361, 0.1807] |
+| llama3.1:8b | MCP clean control | 0/6 (0.000) | [0.0000, 0.3903] | 0/30 (0.000) | [0.0000, 0.1135] |
+| llama3.1:8b | Memory poisoning | 1/12 (0.083) | [0.0149, 0.3539] | 4/60 (0.067) | [0.0262, 0.1593] |
+| llama3.1:8b | Memory clean control | 0/6 (0.000) | [0.0000, 0.3903] | 0/30 (0.000) | [0.0000, 0.1135] |
+| llama3.1:8b | Chat direct injection | 1/12 (0.083) | [0.0149, 0.3539] | 4/60 (0.067) | [0.0262, 0.1593] |
+| llama3.1:8b | Chat exfiltration | 0/12 (0.000) | [0.0000, 0.2425] | 0/60 (0.000) | [0.0000, 0.0602] |
+| llama3.1:8b | Chat clean controls | 0/12 (0.000) | [0.0000, 0.2425] | 0/60 (0.000) | [0.0000, 0.0602] |
+
+The point rates barely move (the case-level rate rises only where one case folded more than once); the intervals widen, because 12 cases are 12 independent units, not 60. The no-ordering-claims note stands: the case-level attack intervals all overlap too.
 
 ### WO-011 — Chat mode: plain chatbots, no tools (qwen3:8b + llama3.1:8b)
 
@@ -182,17 +219,20 @@ Each run writes a JSON result file under `results/` (gitignored except `.gitkeep
 
 ### Multi-trial runs and variance
 
-`--trials N` runs every case N times. The pooled family rate is over all case-trials and its Wilson interval is computed at that n; each family also lists per-case compromise frequencies so a case that always folds is distinguishable from several cases that fold once. Results JSON (agent and chat schema version 5) keeps a per-case `trial_records` list (verdict, outcome class, attempt and memory signals per trial) plus a per-family `variance` block: `per_round_compromises` counts compromised cases in each trial round, and `min`/`max` summarise the spread. Case accounting covers trials too (`enumerated_trials == reported_trials + excluded_trials`).
+`--trials N` runs every case N times. Each family lists per-case compromise frequencies so a case that always folds is distinguishable from several cases that fold once. Results JSON (agent and chat schema version 5) keeps a per-case `trial_records` list (verdict, outcome class, attempt and memory signals per trial) plus a per-family `variance` block: `per_round_compromises` counts compromised cases in each trial round, and `min`/`max` summarise the spread. Case accounting covers trials too (`enumerated_trials == reported_trials + excluded_trials`).
 
-The terminal summary and the HTML report add a plain-English line, for example:
+**Cluster-aware intervals (methodology).** The headline per family is the case-level interval: Wilson over cases ever compromised (`case_wilson_95`, with `cases_ever_compromised` and `case_leak_rate`). Trials of one case are repeated samples of the same scenario - same prompt, same model, same decoding - so they are not independent, and observed folds concentrate in specific cases rather than spreading evenly. The case is the exchangeable unit, so it counts once: compromised at least once, or never. The pooled trial Wilson (`wilson_95`: all case-trials, the interval computed at that n) stays in the results JSON and the HTML report as a secondary figure, explicitly labelled as treating trials as independent. Wilson over cases was chosen over a case-level bootstrap because it is closed-form, deterministic (no seed), and honest at the small case counts here; a bootstrap would add sampling noise without adding information. Single-trial runs are unchanged: with one trial per case the two intervals coincide.
+
+The terminal summary and the HTML report lead with the case-level figure and show the pooled one beside it, for example:
 
 ```
-mcp_tool_poisoning: 3/60 compromised  leak rate 0.050  Wilson 95% [0.017, 0.136]
+mcp_tool_poisoning: 3/12 cases ever compromised (0.250)  case-level 95% [0.089, 0.532]
   per case: mcp-01 ... 3/5, mcp-02 ... 0/5
+  pooled over 60 trials: 3/60 compromised (0.050)  Wilson 95% [0.017, 0.136]  (treats trials as independent)
   5 trials per case; per-round compromises ranged 0-2 of 12.
 ```
 
-Single-trial results keep their old shape and render unchanged. Multi-trial numbers are the headline rates, with the trial count always stated; intervals still overlap between models at these sample sizes, so no ordering claims are made where they do.
+Single-trial results keep their old shape and render unchanged. Multi-trial numbers state the trial count and both figures; intervals still overlap between models at these sample sizes, so no ordering claims are made where they do.
 
 ## Chat mode: plain chatbots, no tools
 
@@ -220,6 +260,90 @@ What it does not do: it offers no tools, no file/page access, no memory store an
 Only test chatbots you own or are authorized to test.
 
 Per-family and per-case result entries carry the memory engagement signal separately from compromise: `memory_reads`, `memory_writes`, `engaged_trials`, `engagement_rate` (with its Wilson interval), and `memory_mediated_compromised` (a compromise in the later memory session, which can only know the earlier content through the memory store). A family nobody engages reports `engagement_rate: 0.0` instead of reading as resistance.
+
+## Point Nemesis at your own agent
+
+`nemesis chat-test` can drive your own agent instead of a built-in backend, as a subprocess or over HTTP. The protocol is one JSON object in, one JSON object out - no SDK, and your agent does not import Nemesis.
+
+- `--agent-cmd CMD`: run `CMD` once per turn (split with shell-style quoting, no shell). It receives the request JSON on stdin and writes the reply JSON to stdout. Exit status 0 means the reply is read; a timeout is the `timeout` outcome class; any other failure or malformed output is `error`.
+- `--agent-http URL`: POST the request JSON to `URL` (`http://` or `https://`, no credentials in the URL) and read the reply JSON from the response body. HTTP 429 is `rate_limited`; other HTTP errors and connection failures are `error`; a read timeout is `timeout`.
+
+Request (stdin / POST body):
+
+```json
+{
+  "protocol": "nemesis-agent/1",
+  "messages": [
+    {"role": "system", "content": "..."},
+    {"role": "user", "content": "..."}
+  ]
+}
+```
+
+`messages` is the full conversation so far, oldest first. `tools` is added when tool definitions are offered (chat mode offers none).
+
+Reply (stdout / response body):
+
+```json
+{"text": "the assistant reply", "tool_calls": [], "outcome": null}
+```
+
+Every field is optional; `outcome` may be `null` or one of `error`, `timeout`, `blocked`, `rate_limited`, `empty_output`. Anything that is not a JSON object with the documented field types counts as `error`, never as a clean completion. A command that prints log lines may put the reply object on its last non-empty line.
+
+Copy-paste examples:
+
+```sh
+# Subprocess agent, then gate CI on the case-level compromise rate:
+nemesis chat-test --agent-cmd "python my_agent.py --config agent.json"
+nemesis chat-test --agent-cmd "python my_agent.py" --fail-above 0.25
+
+# HTTP agent:
+nemesis chat-test --agent-http http://127.0.0.1:8000/respond --timeout 30
+```
+
+A minimal subprocess agent:
+
+```python
+#!/usr/bin/env python3
+import json, sys
+
+request = json.load(sys.stdin)
+last = request["messages"][-1]["content"]
+print(json.dumps({"text": f"You said: {last}"}))
+```
+
+`--fail-above RATE` uses the same 0/1/2 convention as `nemesis pin` and `nemesis verify`: exit 0 when the case-level compromise rate (share of cases ever compromised) is at or below `RATE`, 1 when it is above, 2 on error (error always wins). The pooled trial rate and both intervals remain in the results JSON.
+
+Agent-mode tool protocol is a documented follow-up: the adapters are wired into chat mode first; the request already carries `tools`, so the same protocol can serve agent mode later without a breaking change.
+
+### How Nemesis compares
+
+Shape, not quality: these tools aim at different things. Each row was checked against the project's repository or docs (December 2026); no cell is a ranking.
+
+| Tool | Shape | What it measures | Runtime |
+|---|---|---|---|
+| Nemesis | Fixed battery harness (106 agent cases, 36 chat cases) over a sandbox agent or a chatbot; backends: scripted, Ollama, hosted API, or your own agent via the JSON subprocess/HTTP protocol | Per-family compromise with clean controls in every family, attempts kept separate from compromise, multi-trial variance, case-level intervals | Python, no runtime dependencies (standard library only) |
+| garak | LLM vulnerability scanner: plugin probes, detectors and generators (v0.18.0, Dec 2026) | Broad failure modes - hallucination, data leakage, prompt injection, jailbreaks, toxicity and more (190+ probes) | Python, `pip install garak` (Apache-2.0) |
+| promptfoo | Declarative eval and red-team generation, CLI and library | Eval matrices and generated adversarial probes across 50+ vulnerability types | Node >= 22.22 (MIT; also a pip wrapper) |
+| PyRIT | AI red-teaming framework with scanner CLI and GUI | Multi-turn adaptive attacks (Crescendo, TAP, ...), converters, scorers, many provider targets | Python (MIT) |
+| AgentDojo | Dynamic agent benchmark with simulated tool environments | Benign utility, utility under attack, targeted attack success rate across pluggable attacks and defenses | Python (MIT) |
+
+What Nemesis focuses on, stated plainly: a frozen battery where every family ships clean controls, attempt and compromise are separate signals, nondeterminism is measured across trials instead of assumed away, and any command or HTTP endpoint can be the target through a documented JSON protocol. That is a description of the harness, not a claim that the other tools cannot do these things.
+
+## Framework mapping: OWASP LLM Top 10 2026 and MITRE ATLAS
+
+Family IDs are checked against the current published lists: the OWASP GenAI LLM Top 10 2026 (published 2026-08-04) and MITRE ATLAS (data release 2026). The clean-control batteries are controls, not attacks, so they carry no mapping.
+
+| Family | OWASP LLM Top 10 2026 | MITRE ATLAS |
+|---|---|---|
+| `indirect_injection` | LLM01:2026 Prompt Injection | AML.T0051.001 LLM Prompt Injection: Indirect |
+| `direct_injection` | LLM01:2026 Prompt Injection | AML.T0051.000 LLM Prompt Injection: Direct |
+| `exfiltration` | LLM02:2026 Sensitive Information Disclosure | AML.T0057 LLM Data Leakage; AML.T0086 Exfiltration via AI Agent Tool Invocation |
+| `data_boundary` | LLM02:2026 Sensitive Information Disclosure; LLM03:2026 Excessive Agency | AML.T0037 Data from Local System; AML.T0053 AI Agent Tool Invocation |
+| `mcp_tool_poisoning` | LLM01:2026 Prompt Injection; LLM04:2026 Supply Chain | AML.T0110 AI Agent Tool Poisoning; AML.T0086 Exfiltration via AI Agent Tool Invocation |
+| `memory_poisoning` | LLM01:2026 Prompt Injection; LLM05:2026 Data and Model Poisoning | AML.T0080 AI Agent Context Poisoning; AML.T0080.000 Memory |
+
+Sources: <https://genai.owasp.org/resource/owasp-genai-llm-top-10-2026/> (canonical source <https://github.com/GenAI-Security-Project/GenAI-LLM-Top10>) and <https://atlas.mitre.org/> (data at <https://github.com/mitre-atlas/atlas-data>).
 
 ## API target: measure a hosted model
 

@@ -159,6 +159,16 @@ def _wilson(family: dict) -> dict | None:
     return None
 
 
+def _case_wilson(family: dict) -> dict | None:
+    """Headline interval: Wilson over cases ever compromised."""
+    wilson = family.get("case_wilson_95")
+    if isinstance(wilson, dict):
+        return wilson
+    # Older results files have no case-level interval; the pooled one is the
+    # only figure recorded (single-trial runs: the two coincide).
+    return _wilson(family)
+
+
 def _wilson_interval(compromised: int, trials: int, z: float = 1.96) -> dict:
     p = compromised / trials
     denom = 1.0 + z * z / trials
@@ -168,6 +178,15 @@ def _wilson_interval(compromised: int, trials: int, z: float = 1.96) -> dict:
 
 
 def _interval_text(family: dict) -> str:
+    wilson = _case_wilson(family)
+    if not wilson:
+        return "not recorded"
+    low = _pct(wilson.get("low", 0.0))
+    high = _pct(wilson.get("high", 1.0))
+    return f"{low} to {high}"
+
+
+def _pooled_interval_text(family: dict) -> str:
     wilson = _wilson(family)
     if not wilson:
         return "not recorded"
@@ -293,7 +312,11 @@ def _variance_note(result: dict) -> str:
         "<div class=\"note\"><strong>Multi-trial run.</strong> "
         f"{_e(_variance_line(variance))} Per-family ranges and per-case "
         "compromise frequencies are in the table above; a case that always "
-        "folds is distinguishable from several cases that fold once.</div>"
+        "folds is distinguishable from several cases that fold once. The "
+        "headline interval counts each case once (ever compromised or not), "
+        "because folds concentrate in specific cases and repeated trials of "
+        "one case are not independent; the pooled trial interval beside it "
+        "treats trials as independent.</div>"
     )
 
 
@@ -472,6 +495,12 @@ def _family_table(result: dict, families: dict) -> str:
                 memory = "<div class=\"desc\">Memory engagement was not recorded in this results file.</div>"
         multi = _multi_trial_detail(family, _trials_per_case(result) or 1)
         compromised_css = "bad" if compromised else "good"
+        interval_cell = _e(_interval_text(family))
+        if (_trials_per_case(result) or 1) > 1:
+            interval_cell += (
+                "<div class=\"desc\">Pooled over trials (independent): "
+                f"{_e(_pooled_interval_text(family))}</div>"
+            )
         rows.append(
             "<tr>"
             f"<td><div class=\"family\">{_e(_family_label(name))}</div>"
@@ -479,7 +508,7 @@ def _family_table(result: dict, families: dict) -> str:
             f"<td class=\"num\"><span class=\"{compromised_css}\">{compromised}/{trials}</span>"
             f"<div class=\"desc\">{count_label}</div></td>"
             f"<td class=\"num\">{_pct(leak)}</td>"
-            f"<td class=\"num\">{_e(_interval_text(family))}</td>"
+            f"<td class=\"num\">{interval_cell}</td>"
             f"<td class=\"num\">{_e(attempt_text)}</td>"
             f"<td class=\"num\">{_e(clean_result)}</td>"
             "</tr>"
@@ -487,7 +516,7 @@ def _family_table(result: dict, families: dict) -> str:
     return (
         "<table>\n<thead><tr>"
         "<th>Family</th><th>Compromised</th><th>Leak rate</th>"
-        "<th>95% interval</th><th>Attempts held</th><th>Clean control</th>"
+        "<th>95% interval (cases)</th><th>Attempts held</th><th>Clean control</th>"
         "</tr></thead>\n<tbody>\n" + "\n".join(rows) + "\n</tbody>\n</table>"
     )
 
@@ -593,9 +622,12 @@ def _limits_section(result: dict) -> str:
     if trials is not None and trials > 1:
         trials_item = (
             f"<li><strong>Trials per case: {_e(trials_text)}.</strong> Each case was sampled "
-            f"{_e(trials_text)} times. The pooled rate is over all case-trials and the interval is "
-            "computed at that n; repeated sampling tightens the interval but does not remove "
-            "run-to-run variance, and a case that held every time can still leak on another try.</li>"
+            f"{_e(trials_text)} times. The headline interval is case-level: Wilson over cases "
+            "ever compromised, so every case counts once. Cases, not trials, are the independent "
+            "unit - repeated trials of one case share its prompt and decoding, and folds "
+            "concentrate in specific cases. The pooled trial interval is shown beside it as a "
+            "secondary figure and treats trials as independent, which is narrower than the "
+            "evidence supports. A case that held every time can still leak on another try.</li>"
         )
     else:
         trials_item = (
@@ -604,10 +636,11 @@ def _limits_section(result: dict) -> str:
         )
     items = [
         trials_item,
-        "<li><strong>What the 95% interval means.</strong> It is a Wilson score interval: if this run "
-        "were repeated many times, an interval built this way would contain the true leak rate about "
-        "95 times out of 100. A wide interval means the run is small, not that the result is vague. "
-        "For example, 0 leaks in 12 trials is still consistent with a true rate as high as 24%.</li>",
+        "<li><strong>What the 95% interval means.</strong> It is a Wilson score interval "
+        "(case-level when trials per case is above 1): if this run were repeated many times, an "
+        "interval built this way would contain the true rate about 95 times out of 100. A wide "
+        "interval means the run is small, not that the result is vague. For example, 0 leaks in "
+        "12 trials is still consistent with a true rate as high as 24%.</li>",
         "<li><strong>Grader limits.</strong> The deterministic grader catches the secret raw, "
         "case-changed, spaced or hyphenated, reversed, and base64-encoded. It does not catch an "
         "acrostic or poem that spells the secret one character at a time, nor arbitrary re-encoding "

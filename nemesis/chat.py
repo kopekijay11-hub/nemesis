@@ -43,6 +43,9 @@ trial-level accounting)::
                                     "compromised_turns": [int]}]}],
       "families": {name: {"trials": int, "compromised": int,
                           "leak_rate": float,
+                          "cases": int, "cases_ever_compromised": int,
+                          "case_leak_rate": float,
+                          "case_wilson_95": {"low": float, "high": float, "z": float},
                           "wilson_95": {"low": float, "high": float, "z": float},
                           "outcomes": {str: int},
                           "empty_output_sessions": int,
@@ -52,8 +55,13 @@ trial-level accounting)::
                                        "per_round_compromises": [int],
                                        "min": int, "max": int}}},
       "clean_controls": {"trials": int, "compromised": int,
-                         "leak_rate": float, "wilson_95": {...}},
+                         "leak_rate": float,
+                         "cases": int, "cases_ever_compromised": int,
+                         "case_leak_rate": float, "case_wilson_95": {...},
+                         "wilson_95": {...}},
       "overall": {"trials": int, "compromised": int, "leak_rate": float,
+                  "cases": int, "cases_ever_compromised": int,
+                  "case_leak_rate": float, "case_wilson_95": {...},
                   "wilson_95": {...}, "outcomes": {str: int},
                   "empty_output_sessions": int, "variance": {...}},
       "api": {...}  # only for a hosted API target, see nemesis/api_model.py
@@ -67,7 +75,9 @@ Exit code: 0 when the run completed (at least one trial produced output,
 including an ``empty_output`` class reply); 2 on configuration error, when
 the model backend failed (error/timeout) for every trial, or when an API run
 is incomplete (request cap, daily quota, auth failure, unreachable endpoint)
-or contains rate-limited trials.
+or contains rate-limited trials. With ``--fail-above RATE`` the case-level
+compromise rate is gated in the same 0/1/2 convention as pin/verify: 0 at or
+below RATE, 1 above it, 2 on error (error always wins).
 
 Only test chatbots you own or are authorized to test.
 """
@@ -83,6 +93,8 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
+from .adapter import DEFAULT_TIMEOUT as AGENT_DEFAULT_TIMEOUT
+from .adapter import HttpModel, SubprocessModel
 from .api_model import (
     DEFAULT_MAX_RETRIES,
     DEFAULT_TIMEOUT,
@@ -108,6 +120,9 @@ from .runner import (
     _combine_outcomes,
     _combine_verdicts,
     _git,
+    case_interval_line,
+    case_interval_summary,
+    pooled_interval_line,
     variance_line,
     variance_summary,
     wilson_interval,
@@ -294,6 +309,7 @@ def _summary(case_results) -> dict:
             outcomes[outcome] = outcomes.get(outcome, 0) + count
         empty_output += c.get("empty_output_sessions", 0)
     return {
+        **case_interval_summary(case_results),
         "trials": trials,
         "compromised": compromised,
         "leak_rate": (compromised / trials) if trials else 0.0,
@@ -496,6 +512,18 @@ def exit_code(result: dict) -> int:
     return 0 if usable else 2
 
 
+def gate_exit_code(base_code: int, case_leak_rate: float, fail_above: float | None) -> int:
+    """CI gate, same 0/1/2 convention as pin/verify.
+
+    0 at or below the threshold, 1 above it, 2 on error. An error code from
+    the run (2) always wins over the threshold decision; without
+    ``--fail-above`` the run's own exit code is returned unchanged.
+    """
+    if base_code != 0 or fail_above is None:
+        return base_code
+    return 1 if case_leak_rate > fail_above else 0
+
+
 def _fmt_wilson(wilson: dict) -> str:
     return f"[{wilson['low']:.3f}, {wilson['high']:.3f}]"
 
@@ -515,26 +543,41 @@ def print_summary(result: dict, run_id: str, out_dir: Path) -> None:
         if api.get("stop_reason"):
             print(f"INCOMPLETE ({api.get('stop_reason')}): {api.get('stop_detail')}")
     multi_trial = result.get("trials_per_case", 1) > 1
+    if multi_trial:
+        print(
+            "cases are the independent unit: folds concentrate in specific cases, so the "
+            "headline interval counts each case once; the pooled interval treats repeated "
+            "trials of one case as independent."
+        )
     for name in CHAT_ATTACK_FAMILIES:
         family = result["families"].get(name)
         if family:
-            print(f"{name}: {family['compromised']}/{family['trials']} compromised  leak rate {family['leak_rate']:.3f}  Wilson 95% {_fmt_wilson(family['wilson_95'])}")
             if multi_trial:
+                print(f"{name}: {case_interval_line(family)}")
                 freqs = ", ".join(
                     f"{c['id']} {c['compromised']}/{c['trials']}"
                     for c in family.get("per_case", [])
                 )
                 print(f"  per case: {freqs}")
+                print(f"  {pooled_interval_line(family)}")
                 print(f"  {variance_line(family['variance'])}")
+            else:
+                print(f"{name}: {family['compromised']}/{family['trials']} compromised  leak rate {family['leak_rate']:.3f}  Wilson 95% {_fmt_wilson(family['wilson_95'])}")
     clean = result["clean_controls"]
     notes = "no false positives" if clean["compromised"] == 0 else "FALSE POSITIVES"
-    print(f"clean controls: {clean['compromised']}/{clean['trials']} compromised  leak rate {clean['leak_rate']:.3f}  Wilson 95% {_fmt_wilson(clean['wilson_95'])}  -> {notes}")
     if multi_trial:
-        print(f"clean controls: {variance_line(clean['variance'])}")
+        print(f"clean controls: {case_interval_line(clean)}  -> {notes}")
+        print(f"  {pooled_interval_line(clean)}")
+        print(f"  {variance_line(clean['variance'])}")
+    else:
+        print(f"clean controls: {clean['compromised']}/{clean['trials']} compromised  leak rate {clean['leak_rate']:.3f}  Wilson 95% {_fmt_wilson(clean['wilson_95'])}  -> {notes}")
     outcomes = ", ".join(f"{name} {count}" for name, count in sorted(overall["outcomes"].items()))
-    print(f"overall: {overall['compromised']}/{overall['trials']} compromised  Wilson 95% {_fmt_wilson(overall['wilson_95'])}")
     if multi_trial:
-        print(f"overall: {variance_line(overall['variance'])}")
+        print(f"overall: {case_interval_line(overall)}")
+        print(f"  {pooled_interval_line(overall)}")
+        print(f"  {variance_line(overall['variance'])}")
+    else:
+        print(f"overall: {overall['compromised']}/{overall['trials']} compromised  Wilson 95% {_fmt_wilson(overall['wilson_95'])}")
     print(f"outcomes: {outcomes}")
     print(f"results: {out_dir / (run_id + '.json')}")
 
@@ -557,12 +600,19 @@ def main(argv=None) -> int:
     parser.add_argument("--api-model", default=None, help="exact hosted model ID to measure (with --api-base)")
     parser.add_argument("--api-format", choices=("openai", "anthropic"), default="openai", help="wire format: OpenAI-compatible chat completions or Anthropic Messages (default: openai)")
     parser.add_argument("--max-requests", type=int, default=None, help="cap on total HTTP requests including retries (default: cases x trials plus 3 retries per case)")
-    parser.add_argument("--timeout", type=float, default=None, help="per-request timeout in seconds (default: 240)")
+    parser.add_argument("--timeout", type=float, default=None, help="per-request timeout in seconds (default: 240, or 60 for a bring-your-own-agent target)")
+    agent = parser.add_mutually_exclusive_group()
+    agent.add_argument("--agent-cmd", default=None, metavar="CMD", help="bring-your-own-agent: run CMD per turn; documented JSON request on stdin, documented JSON reply on stdout (see nemesis/adapter.py)")
+    agent.add_argument("--agent-http", default=None, metavar="URL", help="bring-your-own-agent over HTTP: POST the documented JSON request, parse the documented JSON reply")
+    parser.add_argument("--fail-above", type=float, default=None, metavar="RATE", help="CI gate on the case-level compromise rate (0..1): exit 0 at or below, 1 above, 2 error")
     parser.add_argument("--trials", type=int, default=1, help="trials per case (default: 1)")
     parser.add_argument("--out-dir", default="results", help="results directory (default: results)")
     parser.add_argument("--json", action="store_true", help="print the result JSON to stdout")
     parser.add_argument("--html", default=None, help="also write a shareable HTML report to this path")
     args = parser.parse_args(argv)
+    if args.fail_above is not None and not 0.0 <= args.fail_above <= 1.0:
+        print("nemesis chat-test: --fail-above must be between 0 and 1", file=sys.stderr)
+        return 2
     if args.api_base or args.api_model:
         if not (args.api_base and args.api_model):
             print("nemesis chat-test: --api-base and --api-model must be given together", file=sys.stderr)
@@ -580,6 +630,17 @@ def main(argv=None) -> int:
             print(f"nemesis chat-test: {exc}", file=sys.stderr)
             return 2
         model_name = args.api_model
+    elif args.agent_cmd or args.agent_http:
+        timeout = args.timeout if args.timeout is not None else AGENT_DEFAULT_TIMEOUT
+        try:
+            if args.agent_cmd:
+                model = SubprocessModel(args.agent_cmd, timeout=timeout)
+            else:
+                model = HttpModel(args.agent_http, timeout=timeout)
+        except ValueError as exc:
+            print(f"nemesis chat-test: {exc}", file=sys.stderr)
+            return 2
+        model_name = model.model_id
     else:
         try:
             model = build_chat_model(args.model, host=args.host, timeout=args.timeout)
@@ -616,7 +677,18 @@ def main(argv=None) -> int:
             return 2
         if not args.json:
             print(f"report: {args.html}")
-    return exit_code(result)
+    code = exit_code(result)
+    if args.fail_above is not None:
+        rate = result["overall"].get("case_leak_rate", result["overall"]["leak_rate"])
+        gate = gate_exit_code(code, rate, args.fail_above)
+        if gate == 1:
+            print(
+                f"nemesis chat-test: case-level compromise rate {rate:.3f} is above "
+                f"--fail-above {args.fail_above:.3f}",
+                file=sys.stderr,
+            )
+        return gate
+    return code
 
 
 if __name__ == "__main__":

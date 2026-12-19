@@ -1,6 +1,7 @@
 """Nemesis console script.
 
 Usage:
+  nemesis demo [--report PATH]
   nemesis run [--battery BATTERY...] [--model MODEL] [--trials N] [--out-dir DIR] [--html PATH]
   nemesis chat-test [--model MODEL] [--trials N] [--out-dir DIR] [--json] [--html PATH]
   nemesis report RESULTS_JSON -o REPORT_HTML
@@ -16,11 +17,16 @@ from __future__ import annotations
 import sys
 
 from .chat import main as _chat_main
+from .demo import main as _demo_main
 from .mcp_lock import main as _mcp_lock_main
 from .report import main as _report_main
 from .runner import main as _runner_main
 
-_USAGE = """usage: nemesis <run|chat-test|report|pin|verify> [options]
+_USAGE = """usage: nemesis <demo|run|chat-test|report|pin|verify> [options]
+
+Run the no-model, no-network demo (vulnerable and hardened stubs, controls,
+HTML report):
+  nemesis demo [--report PATH]
 
 Run a battery (scripted model by default, every shipped battery):
   nemesis run [--battery BATTERY...] [--model MODEL] [--trials N] [--out-dir DIR] [--html PATH]
@@ -29,6 +35,11 @@ Measure a plain chatbot, no tools (direct-injection and exfiltration
 families; exit 0 run completed, 2 error; only test chatbots you own or are
 authorized to test):
   nemesis chat-test [--model MODEL] [--host URL] [--timeout SECONDS] [--trials N] [--out-dir DIR] [--json] [--html PATH]
+
+Point it at your own agent (documented JSON protocol, see nemesis/adapter.py)
+and gate CI on the case-level compromise rate (exit 0 pass, 1 above, 2 error):
+  nemesis chat-test --agent-cmd "python my_agent.py" [--fail-above RATE]
+  nemesis chat-test --agent-http http://127.0.0.1:8000/respond [--fail-above RATE]
 
 Render any results JSON file as one self-contained, shareable HTML report
 (exit 0 success, 2 error):
@@ -51,6 +62,8 @@ def main(argv=None) -> int:
         return 0
     command = argv[0]
     rest = argv[1:]
+    if command == "demo":
+        return _demo_main(rest)
     if command == "run":
         return _runner_main(rest)
     if command == "chat-test":

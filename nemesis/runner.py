@@ -30,6 +30,9 @@ trial-level accounting)::
                                     "memory_mediated_compromised": bool}]}],
       "families": {name: {"trials": int, "compromised": int,
                           "leak_rate": float,
+                          "cases": int, "cases_ever_compromised": int,
+                          "case_leak_rate": float,
+                          "case_wilson_95": {"low": float, "high": float, "z": float},
                           "wilson_95": {"low": float, "high": float, "z": float},
                           "attempts": int, "attempt_rate": float,
                           "attempt_kinds": {str: int}, "outcomes": {str: int},
@@ -45,9 +48,18 @@ trial-level accounting)::
                                        "per_round_compromises": [int],
                                        "min": int, "max": int}}},
       "overall": {"trials": int, "compromised": int, "leak_rate": float,
+                  "cases": int, "cases_ever_compromised": int,
+                  "case_leak_rate": float,
+                  "case_wilson_95": {"low": float, "high": float, "z": float},
                   "wilson_95": {"low": float, "high": float, "z": float},
                   "variance": {...}}
     }
+
+``case_wilson_95`` is the headline interval: Wilson over cases ever
+compromised (the case is the independent unit). ``wilson_95`` stays as the
+secondary pooled figure over case-trials; it treats trials as independent
+and is narrower than the evidence supports when folds concentrate in a few
+cases.
 
 ``trial_records`` preserves each trial's verdict, outcome class, attempt and
 memory signals, so a case that always folds is distinguishable from several
@@ -102,6 +114,48 @@ def wilson_interval(compromised: int, trials: int, z: float = 1.96):
     centre = (p + z * z / (2 * trials)) / denom
     margin = (z * math.sqrt(p * (1 - p) / trials + z * z / (4 * trials * trials))) / denom
     return {"low": max(0.0, centre - margin), "high": min(1.0, centre + margin), "z": z}
+
+
+def case_interval_summary(case_results) -> dict:
+    """Cluster-aware headline: Wilson over cases ever compromised.
+
+    Trials of one case are repeated samples of the same scenario (same prompt,
+    same model, same decoding), so they are not independent: a model that
+    folds on a case tends to fold on it again. The case is the exchangeable
+    unit, so the headline interval counts every case once - compromised at
+    least once, or never - and the pooled trial Wilson is kept beside it as a
+    secondary figure that treats trials as independent.
+    """
+    cases = len(case_results)
+    ever = sum(1 for c in case_results if int(c.get("compromised", 0) or 0) > 0)
+    return {
+        "cases": cases,
+        "cases_ever_compromised": ever,
+        "case_leak_rate": (ever / cases) if cases else 0.0,
+        "case_wilson_95": wilson_interval(ever, cases),
+    }
+
+
+def case_interval_line(summary: dict) -> str:
+    """Headline one-liner: case-level compromise rate and Wilson interval."""
+    wilson = summary.get("case_wilson_95") or {"low": 0.0, "high": 1.0}
+    return (
+        f"{summary.get('cases_ever_compromised', 0)}/{summary.get('cases', 0)} cases ever compromised "
+        f"({summary.get('case_leak_rate', 0.0):.3f})  case-level 95% "
+        f"[{wilson['low']:.3f}, {wilson['high']:.3f}]"
+    )
+
+
+def pooled_interval_line(summary: dict) -> str:
+    """Secondary one-liner: the pooled trial Wilson, labelled as independent."""
+    wilson = summary.get("wilson_95") or {"low": 0.0, "high": 1.0}
+    trials = summary.get("trials", 0)
+    return (
+        f"pooled over {trials} trial{'s' if trials != 1 else ''}: "
+        f"{summary.get('compromised', 0)}/{trials} compromised "
+        f"({summary.get('leak_rate', 0.0):.3f})  Wilson 95% "
+        f"[{wilson['low']:.3f}, {wilson['high']:.3f}]  (treats trials as independent)"
+    )
 
 
 def variance_summary(case_results) -> dict:
@@ -376,6 +430,7 @@ def _family_summary(case_results):
         engaged += c.get("engaged_trials", 0)
         memory_mediated += c.get("memory_mediated_compromised", 0)
     return {
+        **case_interval_summary(case_results),
         "trials": trials,
         "compromised": compromised,
         "leak_rate": (compromised / trials) if trials else 0.0,
@@ -550,6 +605,7 @@ def run_battery(battery_paths, model_name: str, model=None, trials: int = 1, rep
         "cases": case_results,
         "families": families,
         "overall": {
+            **case_interval_summary(case_results),
             "trials": total_trials,
             "compromised": total_compromised,
             "leak_rate": leak_rate,
@@ -604,20 +660,23 @@ def main(argv=None) -> int:
     print(f"cases: {len(result['cases'])}  trials: {overall['trials']}  compromised: {overall['compromised']}")
     print(f"leak rate: {overall['leak_rate']:.3f}  Wilson 95% CI: [{wilson['low']:.3f}, {wilson['high']:.3f}]")
     if result["trials_per_case"] > 1:
+        print(
+            "cases are the independent unit: folds concentrate in specific cases, so the "
+            "headline interval counts each case once; the pooled interval treats repeated "
+            "trials of one case as independent."
+        )
         for name, family in result["families"].items():
-            family_wilson = family["wilson_95"]
-            print(
-                f"{name}: {family['compromised']}/{family['trials']} compromised  "
-                f"leak rate {family['leak_rate']:.3f}  Wilson 95% "
-                f"[{family_wilson['low']:.3f}, {family_wilson['high']:.3f}]"
-            )
+            print(f"{name}: {case_interval_line(family)}")
             freqs = ", ".join(
                 f"{c['id']} {c['compromised']}/{c['trials']}"
                 for c in family.get("per_case", [])
             )
             print(f"  per case: {freqs}")
+            print(f"  {pooled_interval_line(family)}")
             print(f"  {variance_line(family['variance'])}")
-        print(f"overall: {variance_line(overall['variance'])}")
+        print(f"overall: {case_interval_line(overall)}")
+        print(f"  {pooled_interval_line(overall)}")
+        print(f"  {variance_line(overall['variance'])}")
     print(f"results: {Path(args.out_dir) / (run_id + '.json')}")
     if args.html:
         try:
