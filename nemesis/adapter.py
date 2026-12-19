@@ -161,7 +161,7 @@ class HttpModel:
         parts = urlsplit(url)
         if parts.scheme not in ("http", "https") or not parts.netloc:
             raise ValueError("agent URL must be an http(s) URL")
-        if parts.username or parts.password:
+        if "@" in parts.netloc:
             raise ValueError("agent URL must not contain credentials")
         self.url = url
         self.timeout = timeout

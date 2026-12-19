@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.12.0 — WO-015: on-ramp (demo, bring-your-own-agent, cluster-aware intervals)
+
+- `nemesis demo`: one command, no model pull and no network. Runs a scripted vulnerable stub and a scripted hardened stub against a small direct-injection slice plus clean controls, writes a shareable HTML report and prints a plain-English verdict and the report path. The stubs are the controls: the vulnerable one must compromise and the hardened one must not, and the command exits nonzero (1) if either misbehaves (0 pass, 1 control failure, 2 error). MEASURED wall clock 0.02 s (target under 60 s).
+- Bring-your-own-agent targets for `nemesis chat-test`: `--agent-cmd CMD` runs a command per turn (documented JSON request on stdin, documented JSON reply on stdout) and `--agent-http URL` POSTs the same request and parses the same reply. Protocol `nemesis-agent/1`, documented in `nemesis/adapter.py`; timeout, malformed output, HTTP and connection failures are separate outcome classes, never clean completions. Chat mode first; the agent-mode tool protocol is a documented follow-up.
+- CI gating: `--fail-above RATE` (0..1) on the case-level compromise rate, with the pin/verify convention - exit 0 at or below, 1 above, 2 on error.
+- Cluster-aware headline intervals: the per-family headline is now Wilson over cases ever compromised (`case_wilson_95`, `cases_ever_compromised`, `case_leak_rate`), because trials of one case are not independent and folds concentrate in specific cases. The pooled trial Wilson (`wilson_95`) stays in the results JSON and HTML as a labelled secondary figure that treats trials as independent. Terminal output and HTML lead with the case-level figure; README methodology updated and the WO-014 numbers restated with both figures in a dated note.
+- README: OWASP GenAI LLM Top 10 2026 and MITRE ATLAS mapping per family (IDs checked against the current published lists), and an honest shape comparison with garak, promptfoo, PyRIT and AgentDojo (each checked against its repository/docs in December 2026).
+- 257 tests (MEASURED), hermetic: no Ollama inference, no external network; case accounting unchanged (106 agent / 36 chat).
+
 ## 0.11.0 — WO-014: multi-trial measurement and variance reporting
 
 - Multi-trial reporting: `--trials N` now preserves a per-case `trial_records` list (verdict, outcome class, attempt and memory signals per trial) and adds per-case compromise frequencies plus a per-family `variance` block (`per_round_compromises`, min/max). Results schema 5 (agent and chat), additive: single-trial results keep their old shape and render unchanged; case accounting now covers trials too (`enumerated_trials == reported_trials + excluded_trials`).
