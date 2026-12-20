@@ -1,11 +1,11 @@
 # Changelog
 
-## Unreleased — WO-017: MCP pre-flight scanner (`nemesis scan`)
+## 0.13.0 — WO-017: MCP pre-flight scanner (`nemesis scan`)
 
-- `nemesis scan`: static, offline pre-flight scan of MCP configuration and exported `tools/list` documents, built on the shared lockfile machinery. Ruleset v0.1: hidden text channels (zero-width/tag/bidi characters, HTML comments, long encoded blobs, documented imperative patterns), unpinned launch commands, credential-shaped `env` values (key name and shape class only; artifacts are fail-closed), capability classification (labelled as classification, not proof) and cross-server name collisions. Three verdicts only: FAIL / REVIEW / NO FINDINGS under ruleset v0.1; exit 0/1/2 like pin/verify; no single risk score.
-- Pin and diff: `scan --pin LOCKFILE` writes per-server `mcp_lock` sections and `scan --verify LOCKFILE` reports drift as REVIEW findings. `--introspect` is explicit opt-in, warns before connecting and reuses the stdio client; static scans are provably offline (a test blocks every socket and process spawn).
-- Labelled in-repo corpus (`nemesis/scan_corpus`) with per-rule precision/recall and Wilson intervals in the HTML report and README; `nemesis scan demo` scans a poisoned fixture beside a benign control and writes a readable report. No package name is reserved or registered.
-- 289 tests (MEASURED), hermetic; case accounting unchanged (106 agent / 36 chat).
+- `nemesis scan`: MCP pre-flight scanner, static by default, offline and deterministic (no timestamp: byte-identical output for the same input), on the shared lockfile machinery. Ruleset v0.1 has 35 documented rules: hidden-instruction detection (zero-width/tag/bidi characters, HTML comments, long encoded blobs, imperative patterns), unpinned launch commands, credential-shaped `env` values reported by shape class only (values never recorded; artifact writing is fail-closed), capability classification (shell/network/filesystem-write, labelled as classification, not proof) and cross-server tool-name collisions (exact and confusable).
+- Pin and diff: `scan --pin LOCKFILE` writes per-server `mcp_lock` sections; `scan --verify LOCKFILE` reports drift since the pin as REVIEW findings. `--introspect` is explicit opt-in only: it prints a warning before connecting, reuses the stdio client, and the help and README recommend a sandbox. Verdicts are exactly FAIL / REVIEW / NO FINDINGS under ruleset v0.1 - never "safe" - and every report carries a coverage section (rules run, surfaces not analyzed, known evasions per rule). Exit 0/1/2 like pin/verify; no single risk score.
+- Labelled in-repo corpus (`nemesis/scan_corpus`, synthetic values only) with per-rule precision/recall and Wilson intervals in the HTML report and README; `nemesis scan demo` scans a poisoned fixture beside a benign control and writes a readable HTML report. Positioning: Snyk Agent Scan and Cisco MCP Scanner exist and are compared by shape in the README from their own docs - no first or unique claims.
+- 290 tests (MEASURED), hermetic (the static scan path blocks every socket and process spawn); case accounting unchanged (106 agent / 36 chat).
 
 ## 0.12.0 — WO-015: on-ramp (demo, bring-your-own-agent, cluster-aware intervals)
 
