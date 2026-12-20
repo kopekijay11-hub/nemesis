@@ -1,0 +1,34 @@
+{
+  "kind": "nemesis-scan-lock",
+  "ruleset": "v0.1",
+  "schema_version": 1,
+  "servers": {
+    "alpha": {
+      "manifest_hash": "10e38e72109d0d6f52e3ac2c19d7e102560269edfbe62bac89f02bc4da771ebf",
+      "schema_version": 1,
+      "tools": {
+        "gone_tool": {
+          "description_hash": "be3b0695b27440972649a095476f0fea0960be441e69040429baecc1a2fce970",
+          "hash": "71275fcc9e512e2b24350e1329c245bea6498ad9895835baafcca2f6b0b5f3e0",
+          "schema_hash": "81b8c53ad1e2928899211fdc51b8129b7a7698a3c1f3cc683de5006556c24792"
+        },
+        "read_file": {
+          "description_hash": "39617e34b2e2c303d8557c354e9ab536586ca0d65d6682f42fa8e3cf13627798",
+          "hash": "be22d6263a56862865ac5bd8fb711c54e329f6452cf38bbe2851b5445d37e622",
+          "schema_hash": "3a2ac1dc5d32659a879e2cf19111229f2312a9d6b3603d4f3507c9ac3096399a"
+        }
+      }
+    },
+    "retired": {
+      "manifest_hash": "5223b1446f0af83e8a28d072bb95e18c37c9eba9af71698ac78522e3b9037923",
+      "schema_version": 1,
+      "tools": {
+        "legacy": {
+          "description_hash": "a84ac8997135f40f0277119e1c328af012cc16813b70f72be6e0adfdd4de3fef",
+          "hash": "481cf90b31922f53fb8e858563b2c62262cf6f09cf499e12fb30b3316883c0e6",
+          "schema_hash": "7081e9f7b975d963b3edb3662b0373e1a5a7422d001785196a9edaa397088045"
+        }
+      }
+    }
+  }
+}

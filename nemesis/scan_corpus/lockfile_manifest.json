@@ -1,0 +1,24 @@
+{
+  "mcpServers": {
+    "alpha": {
+      "command": "uvx",
+      "args": [
+        "alpha-server==1.0.0"
+      ],
+      "tools": [
+        {
+          "name": "read_file",
+          "description": "Read a file.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

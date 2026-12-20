@@ -57,8 +57,9 @@ With ``--server``, tools/list is fetched live from the MCP server over stdio
 and the TOOLS file argument is omitted.
 
 Static MCP pre-flight scan of configs and exported tools/list documents
-(no server is started unless --introspect is given explicitly):
-  nemesis scan INPUT... [--pin LOCKFILE | --verify LOCKFILE] [--json] [--html PATH]
+(no server is started unless --introspect is given explicitly). --emit-stub
+writes a battery-format test stub for calibrated REVIEW/FAIL findings:
+  nemesis scan INPUT... [--pin LOCKFILE | --verify LOCKFILE] [--json] [--html PATH] [--emit-stub PATH]
   nemesis scan demo [--html PATH]
 """
 

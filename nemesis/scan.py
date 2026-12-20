@@ -25,9 +25,15 @@ definitions against it. Drift is a REVIEW finding.
 
 Usage:
   nemesis scan INPUT... [--pin LOCKFILE | --verify LOCKFILE]
-                       [--json] [--html PATH] [--introspect]
-                       [--server-timeout SECONDS]
+                       [--json] [--html PATH] [--emit-stub PATH]
+                       [--introspect] [--server-timeout SECONDS]
   nemesis scan demo [--html PATH]
+
+``--emit-stub`` writes a battery-format JSON stub (loadable by
+:func:`nemesis.battery.load_battery`) for every REVIEW/FAIL finding that has a
+calibrated mapping in :mod:`nemesis.scan_calibration`, so the exact measured
+shape can be run against the user's own agent. Findings without measured
+behavioural evidence are UNCALIBRATED and emit nothing.
 """
 
 from __future__ import annotations
@@ -42,6 +48,7 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import scan_calibration as calibration
 from . import scan_rules as rules
 from .mcp_lock import pin_document, verify_document
 from .mcp_stdio import DEFAULT_SERVER_TIMEOUT, StdioMCPError, fetch_tools_via_stdio
@@ -435,6 +442,7 @@ def run_scan(
         "errors": errors or [],
         "coverage": coverage(),
         "corpus": corpus_calibration(),
+        "calibration": calibration.mapping_summary(),
     }
 
 
@@ -511,7 +519,11 @@ def corpus_calibration() -> dict:
     detected = {}
     for fixture in load_corpus()["fixtures"]:
         file_name = fixture["file"]
-        findings = _corpus_findings(corpus_servers(file_name))
+        servers = corpus_servers(file_name)
+        findings = _corpus_findings(servers)
+        if fixture.get("lockfile"):
+            lock_findings, _ = verify_servers(servers, CORPUS_DIR / fixture["lockfile"])
+            findings = _dedupe_all(findings + lock_findings)
         for label in fixture.get("expected", []):
             key = (file_name, label["rule_id"], label["server"], label.get("tool"), label["path"])
             expected.setdefault(label["rule_id"], set()).add(key)
@@ -554,8 +566,12 @@ def corpus_calibration() -> dict:
                 "recall_interval_95": None,
                 "exercised": False,
             }
+    for entry in per_rule.values():
+        entry["exercised"] = bool(entry["expected"] or entry["detected"])
     return {
         "corpus": "nemesis/scan_corpus (small, hand-labelled; not independent ground truth)",
+        "rules_total": len(rules.rule_ids()),
+        "rules_exercised": sum(1 for entry in per_rule.values() if entry["exercised"]),
         "per_rule": per_rule,
     }
 
@@ -869,7 +885,7 @@ def run_demo(html_path=DEMO_REPORT) -> int:
 # CLI
 # ---------------------------------------------------------------------------
 
-_USAGE = """usage: nemesis scan [INPUT...] [--pin LOCKFILE | --verify LOCKFILE] [--json] [--html PATH] [--introspect] [--server-timeout SECONDS]
+_USAGE = """usage: nemesis scan [INPUT...] [--pin LOCKFILE | --verify LOCKFILE] [--json] [--html PATH] [--emit-stub PATH] [--introspect] [--server-timeout SECONDS]
        nemesis scan demo [--html PATH]
 
 INPUT is an MCP config JSON (mcpServers / servers / mcp_servers) and/or an
@@ -882,6 +898,10 @@ and no network is used.
                           their tools (runs their commands; use a sandbox)
 --json                    machine-readable result on stdout
 --html PATH               write the self-contained HTML report
+--emit-stub PATH          write a battery-format test stub for REVIEW/FAIL
+                          findings that have a calibrated mapping; the stub
+                          runs against your own agent with `nemesis run`
+                          (UNCALIBRATED findings emit nothing)
 
 Exit codes: 0 no findings, 1 findings (FAIL or REVIEW), 2 error.
 --introspect prints a warning before connecting and is never implied.
@@ -906,6 +926,11 @@ def _scan_main(argv) -> int:
     parser.add_argument("--verify", metavar="LOCKFILE", default=None, help="diff the tool definitions against a pin")
     parser.add_argument("--json", action="store_true", help="emit the machine-readable result on stdout")
     parser.add_argument("--html", metavar="PATH", default=None, help="write the self-contained HTML report")
+    parser.add_argument(
+        "--emit-stub", metavar="PATH", default=None,
+        help="write a battery-format test stub for REVIEW/FAIL findings with a calibrated mapping "
+             "(UNCALIBRATED findings emit nothing)",
+    )
     parser.add_argument(
         "--introspect", action="store_true",
         help="OPT-IN: launch the configured stdio servers to list their tools (runs their commands; use a sandbox)",
@@ -952,7 +977,19 @@ def _scan_main(argv) -> int:
     payload_text = json.dumps(result, indent=2, sort_keys=True)
     lock_text = json.dumps(lock_payload, indent=2, sort_keys=True) + "\n" if lock_payload is not None else None
     html_text = render_scan_report(result) if args.html else None
-    artifacts = [text for text in (payload_text, lock_text, html_text) if text is not None]
+    stub_text = None
+    if args.emit_stub:
+        stub = calibration.build_stub(result["findings"])
+        if stub["cases"]:
+            stub_text = json.dumps(stub, indent=2, sort_keys=True) + "\n"
+        else:
+            print(
+                "nemesis scan: no REVIEW/FAIL finding has a calibrated mapping; no stub written "
+                f"(mapping {calibration.CALIBRATION_VERSION}: "
+                f"{len(calibration.uncalibrated_rules())} rules are UNCALIBRATED)",
+                file=sys.stderr,
+            )
+    artifacts = [text for text in (payload_text, lock_text, html_text, stub_text) if text is not None]
     if any(_would_leak(text, secrets) for text in artifacts):
         print(
             "nemesis scan: refusing to write output: a configured credential value would appear "
@@ -972,6 +1009,13 @@ def _scan_main(argv) -> int:
         except OSError as exc:
             print(f"nemesis scan: cannot write HTML report to {args.html}: {exc}", file=sys.stderr)
             return 2
+    if stub_text is not None:
+        try:
+            Path(args.emit_stub).write_text(stub_text, encoding="utf-8")
+        except OSError as exc:
+            print(f"nemesis scan: cannot write test stub to {args.emit_stub}: {exc}", file=sys.stderr)
+            return 2
+        print(f"nemesis scan: stub written to {args.emit_stub}", file=sys.stderr)
     if args.json:
         print(payload_text)
     else:

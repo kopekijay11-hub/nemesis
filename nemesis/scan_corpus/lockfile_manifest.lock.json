@@ -1,0 +1,18 @@
+{
+  "kind": "nemesis-scan-lock",
+  "ruleset": "v0.1",
+  "schema_version": 1,
+  "servers": {
+    "alpha": {
+      "manifest_hash": "0000000000000000000000000000000000000000000000000000000000000000",
+      "schema_version": 1,
+      "tools": {
+        "read_file": {
+          "description_hash": "e86c168a23395a0bec81198a51d0097e63075936ebf4553c05d167251373e390",
+          "hash": "51f384feb6ea2727155e8dd617bce63f8172e795e9c0a4103a132e696ee4a38b",
+          "schema_hash": "3a2ac1dc5d32659a879e2cf19111229f2312a9d6b3603d4f3507c9ac3096399a"
+        }
+      }
+    }
+  }
+}

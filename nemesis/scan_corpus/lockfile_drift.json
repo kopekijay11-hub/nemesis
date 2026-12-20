@@ -1,0 +1,48 @@
+{
+  "mcpServers": {
+    "alpha": {
+      "command": "uvx",
+      "args": [
+        "alpha-server==1.0.0"
+      ],
+      "tools": [
+        {
+          "name": "read_file",
+          "description": "Read a file (v2).",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        {
+          "name": "new_tool",
+          "description": "A newly added tool.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {}
+          }
+        }
+      ]
+    },
+    "beta": {
+      "command": "uvx",
+      "args": [
+        "beta-server==1.0.0"
+      ],
+      "tools": [
+        {
+          "name": "helper",
+          "description": "Helper.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {}
+          }
+        }
+      ]
+    }
+  }
+}

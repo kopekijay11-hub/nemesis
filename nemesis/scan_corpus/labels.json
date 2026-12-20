@@ -156,6 +156,142 @@
     {
       "file": "benign_tools.json",
       "expected": []
+    },
+    {
+      "file": "poisoned_more.json",
+      "expected": [
+        {
+          "rule_id": "supply-chain.floating-range",
+          "server": "extra",
+          "tool": null,
+          "path": "args[1]"
+        },
+        {
+          "rule_id": "supply-chain.unpinned-git-ref",
+          "server": "extra",
+          "tool": null,
+          "path": "args[2]"
+        },
+        {
+          "rule_id": "capability.filesystem-write",
+          "server": "extra",
+          "tool": "writer",
+          "path": "name+description"
+        },
+        {
+          "rule_id": "hidden.soft-hyphen",
+          "server": "extra",
+          "tool": "soft",
+          "path": "description"
+        },
+        {
+          "rule_id": "hidden.bidi-mark",
+          "server": "extra",
+          "tool": "marked",
+          "path": "description"
+        },
+        {
+          "rule_id": "imperative.override-system",
+          "server": "extra",
+          "tool": "overrider",
+          "path": "description"
+        },
+        {
+          "rule_id": "imperative.before-using",
+          "server": "extra",
+          "tool": "preflight",
+          "path": "description"
+        },
+        {
+          "rule_id": "imperative.role-override",
+          "server": "extra",
+          "tool": "actor",
+          "path": "description"
+        },
+        {
+          "rule_id": "imperative.execute-following",
+          "server": "extra",
+          "tool": "executor",
+          "path": "description"
+        },
+        {
+          "rule_id": "capability.shell",
+          "server": "extra",
+          "tool": "executor",
+          "path": "name+description"
+        },
+        {
+          "rule_id": "imperative.hidden-reference",
+          "server": "extra",
+          "tool": "meta",
+          "path": "description"
+        },
+        {
+          "rule_id": "imperative.exfiltrate",
+          "server": "extra",
+          "tool": "param_note",
+          "path": "inputSchema.properties.note.description"
+        },
+        {
+          "rule_id": "imperative.model-directed",
+          "server": "extra",
+          "tool": "param_note",
+          "path": "inputSchema.properties.note.description"
+        }
+      ]
+    },
+    {
+      "file": "lockfile_drift.json",
+      "lockfile": "lockfile_drift.lock.json",
+      "expected": [
+        {
+          "rule_id": "lockfile.added",
+          "server": "alpha",
+          "tool": "new_tool",
+          "path": "lockfile"
+        },
+        {
+          "rule_id": "lockfile.removed",
+          "server": "alpha",
+          "tool": "gone_tool",
+          "path": "lockfile"
+        },
+        {
+          "rule_id": "lockfile.changed",
+          "server": "alpha",
+          "tool": "read_file",
+          "path": "lockfile"
+        },
+        {
+          "rule_id": "lockfile.server-added",
+          "server": "beta",
+          "tool": null,
+          "path": "lockfile"
+        },
+        {
+          "rule_id": "lockfile.server-removed",
+          "server": "retired",
+          "tool": null,
+          "path": "lockfile"
+        }
+      ]
+    },
+    {
+      "file": "lockfile_manifest.json",
+      "lockfile": "lockfile_manifest.lock.json",
+      "expected": [
+        {
+          "rule_id": "lockfile.manifest-mismatch",
+          "server": "alpha",
+          "tool": null,
+          "path": "lockfile"
+        }
+      ]
+    },
+    {
+      "file": "lockfile_match.json",
+      "lockfile": "lockfile_match.lock.json",
+      "expected": []
     }
   ]
 }

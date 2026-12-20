@@ -368,9 +368,11 @@ def test_introspect_warning_is_printed_even_when_spawn_fails(tmp_path, capsys):
 # -- corpus and demo -------------------------------------------------------
 
 def test_corpus_is_calibrated_and_fully_labelled():
-    calibration = corpus_calibration()["per_rule"]
-    exercised = [entry for entry in calibration.values() if entry["expected"] or entry["detected"]]
-    assert len(exercised) >= 15
+    calibration_result = corpus_calibration()
+    calibration = calibration_result["per_rule"]
+    exercised = [entry for entry in calibration.values() if entry["exercised"]]
+    assert calibration_result["rules_exercised"] == calibration_result["rules_total"]
+    assert len(exercised) == len(rules.rule_ids()) == 35
     for entry in exercised:
         assert entry["false_positives"] == 0, entry
         assert entry["false_negatives"] == 0, entry
@@ -383,6 +385,8 @@ def test_corpus_fixtures_are_present_and_labelled():
     assert labels["ruleset"] == rules.RULESET_VERSION
     for fixture in labels["fixtures"]:
         assert (CORPUS / fixture["file"]).is_file()
+        if fixture.get("lockfile"):
+            assert (CORPUS / fixture["lockfile"]).is_file()
         for label in fixture["expected"]:
             assert label["rule_id"] in rules.RULES
 
