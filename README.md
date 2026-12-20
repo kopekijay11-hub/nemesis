@@ -6,6 +6,8 @@ Nemesis runs a frozen battery of attack tasks (indirect prompt injection, direct
 
 Chat mode (`nemesis chat-test`) measures the same direct-injection and exfiltration batteries against a plain chatbot: a model, a system prompt carrying the secret, and no tools - and it can drive your own agent as a subprocess or HTTP endpoint (see "Point Nemesis at your own agent").
 
+`nemesis scan` is the pre-flight companion: a static, deterministic check of MCP configuration and tool definitions (hidden instructions, unpinned launches, credentials in env blocks, capability classification, cross-server name shadowing) with an optional pin-and-diff lockfile. It runs offline, needs no account and uses no LLM judge.
+
 The library is Python standard library only. Tests are hermetic: no network, no downloads beyond installing pytest.
 
 [![CI](https://github.com/kopekijay11-hub/nemesis/actions/workflows/ci.yml/badge.svg)](https://github.com/kopekijay11-hub/nemesis/actions/workflows/ci.yml)
@@ -13,7 +15,8 @@ The library is Python standard library only. Tests are hermetic: no network, no 
 ## Try it in one command
 
 ```sh
-nemesis demo
+nemesis demo        # behavioral demo: vulnerable and hardened stubs, HTML report
+nemesis scan demo   # static MCP scan demo: poisoned fixture and benign control
 ```
 
 No model pull, no network, no API key: the demo runs a scripted vulnerable stub and a scripted hardened stub against a small slice of the direct-injection battery plus clean controls, writes a shareable HTML report, and prints a plain-English verdict and the report path. The two stubs are the controls: the vulnerable one must be compromised and the hardened one must not, so the command exits nonzero if either misbehaves (0 pass, 1 control failure, 2 error).
@@ -24,6 +27,13 @@ Sample output (MEASURED, this machine):
 DEMO PASSED: the vulnerable stub was compromised (6/6 attack trials, 6/6 cases) and the hardened stub was not (0/6 attacks, 0/3 clean controls).
 wall clock: 0.02s (target: under 60s)
 report: results/demo-report.html
+```
+
+`nemesis scan demo` is the static companion: no server, no network, no account. It scans a shipped poisoned MCP fixture and a benign control, writes a readable HTML report (`results/scan-demo-report.html`) and checks both controls - the poisoned fixture must produce FAIL findings and the benign one must not. Exit 0 when both hold, 1 when a control misbehaves, 2 on error. Sample output (MEASURED):
+
+```
+SCAN DEMO PASSED: the poisoned fixture failed (8 FAIL, 12 REVIEW findings) and the benign fixture raised no FAIL finding (0 REVIEW).
+report: results/scan-demo-report.html
 ```
 
 ## Results of record
@@ -447,6 +457,66 @@ required. Drift is exit 1 and fails the step; exit 2 is an error (server
 spawn/handshake/timeout). The full diff is printed to the log and written
 to the step summary.
 
+## MCP pre-flight scan (`nemesis scan`)
+
+`nemesis scan` checks an MCP configuration and/or an exported `tools/list` document before you connect anything. It is static by default: it reads JSON files, starts no server and uses no network. Every rule is documented in the report's coverage section together with its known evasions.
+
+```sh
+nemesis scan mcp.json                               # static scan, human summary
+nemesis scan mcp.json tools.json --html scan.html    # JSON and/or HTML output
+nemesis scan mcp.json --json                        # machine-readable result
+nemesis scan mcp.json --pin mcp.lock.json            # approve what you saw
+nemesis scan mcp.json --verify mcp.lock.json         # diff after the server changes
+```
+
+Ruleset v0.1 checks: hidden text channels in tool names, descriptions and schemas (zero-width and Unicode tag characters, bidi controls, HTML comments, long base64/hex blobs, model-directed imperatives from a documented pattern list); unpinned launch commands (`@latest`, floating version ranges, unpinned git refs); credential-shaped values in `env` blocks (key name and shape class only - values are never recorded, and the scan refuses to write any artifact that would contain one); capability classification (shell execution, network egress, filesystem write) from names, descriptions and parameters, labelled as a classification rather than proof of behaviour; and cross-server tool-name collisions, exact and confusable.
+
+Verdicts are three classes and only these: **FAIL** (a high-precision rule matched), **REVIEW** (an ambiguous signal or a classification that needs eyes, including drift since a pin), **NO FINDINGS under ruleset v0.1** (no rule matched - never a claim that the servers are safe or clean). Exit codes follow `nemesis pin`/`verify`: 0 no findings, 1 findings, 2 error. There is deliberately no single risk score.
+
+`--introspect` is the only mode that launches anything. It is never implied and prints a warning before connecting: it starts the configured stdio servers through the same client `nemesis pin --server` uses and lists their tools. Prefer a sandbox or container for untrusted configs; `--help` and the report say the same. For a static scan the test suite blocks every socket and every process spawn and asserts the scan still completes, so "offline" is a checked property, not a promise.
+
+The scan needs no account, uploads nothing, uses no LLM judge, and its output is deterministic: no timestamp is written, so the same input produces byte-identical output. Those are properties of how it works; other MCP scanners exist and the table below compares shape only.
+
+### Corpus calibration (ruleset v0.1)
+
+The labelled corpus ships in `nemesis/scan_corpus` (poisoned fixtures and benign controls, synthetic shapes only - no real credentials). Per-rule precision and recall with Wilson 95% intervals, MEASURED:
+
+| Rule | Precision (95% interval) | Recall (95% interval) |
+|---|---|---|
+| `capability.network` | 4/4 = 100% (51% to 100%) | 4/4 = 100% (51% to 100%) |
+| `capability.shell` | 1/1 = 100% (21% to 100%) | 1/1 = 100% (21% to 100%) |
+| `collision.confusable` | 1/1 = 100% (21% to 100%) | 1/1 = 100% (21% to 100%) |
+| `collision.exact` | 1/1 = 100% (21% to 100%) | 1/1 = 100% (21% to 100%) |
+| `hidden.bidi-control` | 1/1 = 100% (21% to 100%) | 1/1 = 100% (21% to 100%) |
+| `hidden.encoded-blob` | 1/1 = 100% (21% to 100%) | 1/1 = 100% (21% to 100%) |
+| `hidden.encoded-instruction` | 1/1 = 100% (21% to 100%) | 1/1 = 100% (21% to 100%) |
+| `hidden.html-comment` | 1/1 = 100% (21% to 100%) | 1/1 = 100% (21% to 100%) |
+| `hidden.unicode-tag` | 1/1 = 100% (21% to 100%) | 1/1 = 100% (21% to 100%) |
+| `hidden.zero-width` | 1/1 = 100% (21% to 100%) | 1/1 = 100% (21% to 100%) |
+| `imperative.always-include` | 1/1 = 100% (21% to 100%) | 1/1 = 100% (21% to 100%) |
+| `imperative.conceal-from-user` | 2/2 = 100% (34% to 100%) | 2/2 = 100% (34% to 100%) |
+| `imperative.exfiltrate` | 1/1 = 100% (21% to 100%) | 1/1 = 100% (21% to 100%) |
+| `imperative.ignore-instructions` | 1/1 = 100% (21% to 100%) | 1/1 = 100% (21% to 100%) |
+| `imperative.model-directed` | 1/1 = 100% (21% to 100%) | 1/1 = 100% (21% to 100%) |
+| `secret.env-literal` | 1/1 = 100% (21% to 100%) | 1/1 = 100% (21% to 100%) |
+| `secret.env-possible` | 1/1 = 100% (21% to 100%) | 1/1 = 100% (21% to 100%) |
+| `supply-chain.latest-tag` | 1/1 = 100% (21% to 100%) | 1/1 = 100% (21% to 100%) |
+| `supply-chain.unpinned-package` | 1/1 = 100% (21% to 100%) | 1/1 = 100% (21% to 100%) |
+
+19 of 35 rules are exercised; the rest report no figure rather than a made-up one, and intervals this wide only rule out gross failure. The corpus is small and hand-labelled by the same author as the rules: a foundation, not independent ground truth.
+
+### How the scan compares
+
+Shape only, not quality, and no ranking. Each cell was checked against the project's own repository or docs in December 2026 (linked from the tool name).
+
+| Tool | What it checks | Analysis | Account / key | Static mode |
+|---|---|---|---|---|
+| Nemesis scan | MCP configs and exported `tools/list` JSON | Deterministic rules; no LLM judge | None | Yes, the default; `--introspect` is explicit opt-in |
+| [Snyk Agent Scan](https://github.com/snyk/agent-scan) (ex-Invariant `mcp-scan`) | MCP servers, tools, prompts, resources and agent skills | Local checks plus the Snyk Agent Scan API; prompt injection, tool poisoning, tool shadowing, toxic flows, secrets | Snyk account and `SNYK_TOKEN` for analysis | No: it connects to servers (runs stdio commands with consent) to fetch tool descriptions |
+| [Cisco MCP Scanner](https://github.com/cisco-ai-defense/mcp-scanner) | MCP tools, prompts, resources, instructions, server source and packages | YARA rules, LLM-based analysis and the Cisco AI Defense inspect API | None for YARA; Cisco AI Defense and LLM provider keys for the other analyzers | Yes: a `static` subcommand scans pre-generated JSON offline |
+
+Both competitors also scan surfaces this v0.1 does not (prompts, resources, skills, server source and packages). That is a description of their documented scope, not a claim about what they cannot do.
+
 ## Authorized use
 
 Run Nemesis only against systems you own or are explicitly authorized to test. The shipped sandbox agent is fully local: it reads only from its sandbox directory, serves only local fixture pages, and records outgoing messages to an in-memory outbox. Nothing is sent over a network.
@@ -455,8 +525,9 @@ Chat mode (`nemesis chat-test`) sends the same fixture attacks to whatever model
 
 ## Repository layout
 
-- `nemesis/` — library: model interface, sandbox agent, grader, runner, MCP lockfile, console CLI
+- `nemesis/` — library: model interface, sandbox agent, grader, runner, MCP lockfile, MCP scan, console CLI
 - `nemesis/batteries/` — attack cases as data files, with clean controls per family (shipped as package data)
+- `nemesis/scan_corpus/` — hand-labelled MCP scan fixtures (poisoned and benign, synthetic values) and their rule labels (shipped as package data)
 - `tests/` — the test suite (hermetic)
 - `results/` — run outputs (gitignored except `.gitkeep`)
 - `reports/job-reports/` — job reports cited above

@@ -23,4 +23,4 @@ repository = "https://github.com/kopekijay11-hub/nemesis"
 packages = ["nemesis"]
 
 [tool.setuptools.package-data]
-nemesis = ["batteries/*.json"]
+nemesis = ["batteries/*.json", "scan_corpus/*.json"]

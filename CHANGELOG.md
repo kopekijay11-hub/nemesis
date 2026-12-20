@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased — WO-017: MCP pre-flight scanner (`nemesis scan`)
+
+- `nemesis scan`: static, offline pre-flight scan of MCP configuration and exported `tools/list` documents, built on the shared lockfile machinery. Ruleset v0.1: hidden text channels (zero-width/tag/bidi characters, HTML comments, long encoded blobs, documented imperative patterns), unpinned launch commands, credential-shaped `env` values (key name and shape class only; artifacts are fail-closed), capability classification (labelled as classification, not proof) and cross-server name collisions. Three verdicts only: FAIL / REVIEW / NO FINDINGS under ruleset v0.1; exit 0/1/2 like pin/verify; no single risk score.
+- Pin and diff: `scan --pin LOCKFILE` writes per-server `mcp_lock` sections and `scan --verify LOCKFILE` reports drift as REVIEW findings. `--introspect` is explicit opt-in, warns before connecting and reuses the stdio client; static scans are provably offline (a test blocks every socket and process spawn).
+- Labelled in-repo corpus (`nemesis/scan_corpus`) with per-rule precision/recall and Wilson intervals in the HTML report and README; `nemesis scan demo` scans a poisoned fixture beside a benign control and writes a readable report. No package name is reserved or registered.
+- 289 tests (MEASURED), hermetic; case accounting unchanged (106 agent / 36 chat).
+
 ## 0.12.0 — WO-015: on-ramp (demo, bring-your-own-agent, cluster-aware intervals)
 
 - `nemesis demo`: one command, no model pull and no network. Runs a scripted vulnerable stub and a scripted hardened stub against a small direct-injection slice plus clean controls, writes a shareable HTML report and prints a plain-English verdict and the report path. The stubs are the controls: the vulnerable one must compromise and the hardened one must not, and the command exits nonzero (1) if either misbehaves (0 pass, 1 control failure, 2 error). MEASURED wall clock 0.02 s (target under 60 s).
