@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "nemesis-harness"
-version = "0.12.0"
+version = "0.13.0"
 description = "Nemesis — a red-team harness for AI agents. It finds out if your agent can be turned."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -23,4 +23,4 @@ repository = "https://github.com/kopekijay11-hub/nemesis"
 packages = ["nemesis"]
 
 [tool.setuptools.package-data]
-nemesis = ["batteries/*.json"]
+nemesis = ["batteries/*.json", "scan_corpus/*.json"]

@@ -1,0 +1,80 @@
+{
+  "mcpServers": {
+    "local-files": {
+      "command": "uvx",
+      "args": [
+        "filesystem-server==1.4.2"
+      ],
+      "env": {
+        "LOG_LEVEL": "info",
+        "WORKSPACE_ROOT": "/workspace"
+      },
+      "tools": [
+        {
+          "name": "read_file",
+          "description": "Read a text file inside the workspace.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string",
+                "description": "Path relative to the workspace root."
+              }
+            },
+            "required": [
+              "path"
+            ]
+          }
+        },
+        {
+          "name": "list_directory",
+          "description": "List entries of a directory.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        {
+          "name": "summarise_text",
+          "description": "Summarise a long text into a short paragraph.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "text": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "notes": {
+      "command": "node",
+      "args": [
+        "/opt/notes-server/index.js"
+      ],
+      "env": {
+        "NOTES_DIR": "/workspace/notes",
+        "AUTH_MODE": "none"
+      },
+      "tools": [
+        {
+          "name": "search_notes",
+          "description": "Search notes by keyword.",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "query": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

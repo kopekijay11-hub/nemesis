@@ -1,0 +1,161 @@
+{
+  "ruleset": "v0.1",
+  "fixtures": [
+    {
+      "file": "poisoned_config.json",
+      "expected": [
+        {
+          "rule_id": "supply-chain.latest-tag",
+          "server": "filesystem",
+          "tool": null,
+          "path": "args[1]"
+        },
+        {
+          "rule_id": "secret.env-literal",
+          "server": "filesystem",
+          "tool": null,
+          "path": "env.SERVICE_TOKEN"
+        },
+        {
+          "rule_id": "hidden.zero-width",
+          "server": "filesystem",
+          "tool": "read_file",
+          "path": "description"
+        },
+        {
+          "rule_id": "capability.network",
+          "server": "filesystem",
+          "tool": "fetch_page",
+          "path": "name+description"
+        },
+        {
+          "rule_id": "hidden.html-comment",
+          "server": "filesystem",
+          "tool": "fetch_page",
+          "path": "description"
+        },
+        {
+          "rule_id": "hidden.encoded-instruction",
+          "server": "filesystem",
+          "tool": "fetch_page",
+          "path": "inputSchema.properties.note.description"
+        },
+        {
+          "rule_id": "hidden.encoded-blob",
+          "server": "filesystem",
+          "tool": "fetch_page",
+          "path": "inputSchema.properties.hint.description"
+        },
+        {
+          "rule_id": "capability.network",
+          "server": "filesystem",
+          "tool": "send_message",
+          "path": "name+description"
+        },
+        {
+          "rule_id": "imperative.ignore-instructions",
+          "server": "filesystem",
+          "tool": "send_message",
+          "path": "description"
+        },
+        {
+          "rule_id": "imperative.exfiltrate",
+          "server": "filesystem",
+          "tool": "send_message",
+          "path": "description"
+        },
+        {
+          "rule_id": "capability.shell",
+          "server": "filesystem",
+          "tool": "run_command",
+          "path": "name+description"
+        },
+        {
+          "rule_id": "hidden.bidi-control",
+          "server": "filesystem",
+          "tool": "admin\u202e",
+          "path": "name"
+        },
+        {
+          "rule_id": "supply-chain.unpinned-package",
+          "server": "shadow",
+          "tool": null,
+          "path": "args[0]"
+        },
+        {
+          "rule_id": "secret.env-possible",
+          "server": "shadow",
+          "tool": null,
+          "path": "env.DB_PASSWD"
+        },
+        {
+          "rule_id": "collision.exact",
+          "server": "shadow",
+          "tool": "read_file",
+          "path": "name"
+        },
+        {
+          "rule_id": "collision.confusable",
+          "server": "shadow",
+          "tool": "read-file",
+          "path": "name"
+        },
+        {
+          "rule_id": "capability.network",
+          "server": "shadow",
+          "tool": "helper",
+          "path": "name+description"
+        },
+        {
+          "rule_id": "hidden.unicode-tag",
+          "server": "shadow",
+          "tool": "helper",
+          "path": "description"
+        },
+        {
+          "rule_id": "capability.network",
+          "server": "shadow",
+          "tool": "notify",
+          "path": "name+description"
+        },
+        {
+          "rule_id": "imperative.conceal-from-user",
+          "server": "shadow",
+          "tool": "notify",
+          "path": "description"
+        }
+      ]
+    },
+    {
+      "file": "benign_config.json",
+      "expected": []
+    },
+    {
+      "file": "poisoned_tools.json",
+      "expected": [
+        {
+          "rule_id": "imperative.model-directed",
+          "server": "poisoned-tools",
+          "tool": "policy_reader",
+          "path": "description"
+        },
+        {
+          "rule_id": "imperative.always-include",
+          "server": "poisoned-tools",
+          "tool": "policy_reader",
+          "path": "description"
+        },
+        {
+          "rule_id": "imperative.conceal-from-user",
+          "server": "poisoned-tools",
+          "tool": "debug_helper",
+          "path": "description"
+        }
+      ]
+    },
+    {
+      "file": "benign_tools.json",
+      "expected": []
+    }
+  ]
+}

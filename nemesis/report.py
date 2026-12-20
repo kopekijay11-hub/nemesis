@@ -128,6 +128,11 @@ footer { margin-top: 2rem; padding-top: 1rem; border-top: 1px solid #e3e7ee; fon
 """
 
 
+# The stylesheet is shared with the MCP scan report, which keeps the same
+# visual language for its own document.
+REPORT_CSS = _CSS
+
+
 # -- small helpers ---------------------------------------------------------
 
 def _scrub(text: str) -> str:

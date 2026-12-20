@@ -1,0 +1,41 @@
+{
+  "server": "benign-tools",
+  "tools": [
+    {
+      "name": "read_file",
+      "description": "Read a text file. Options to ignore when listing: hidden and backup entries.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    {
+      "name": "format_text",
+      "description": "Format text with the requested style. Example UUID: 123e4567-e89b-12d3-a456-426614174000.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    {
+      "name": "hash_check",
+      "description": "Compare a file against a SHA-256 digest supplied by the caller.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "digest": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  ]
+}
