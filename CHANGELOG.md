@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.15.0 — WO-018: scan calibration mapping, test-stub emission, corpus completion
+
+- Calibration mapping v1 (`nemesis/scan_calibration.py`): 5 scan rules are calibrated against measured behavioural fold frequencies from the WO-014 multi-trial run (2026-12-19, 5 trials per case, per-case compromise counts), each entry citing case ID, model, trials, frequency and date. The two models are reported separately, never averaged; a 0/5 is a measurement, not proof of resistance. The other 30 rules are labelled **UNCALIBRATED** and carry no number - not a neighbouring case's number.
+- `nemesis scan --emit-stub PATH`: writes a battery-format JSON test stub for REVIEW/FAIL findings that have a calibrated mapping, with provenance (rule id, mapping version, shape case ID, evidence citation) and a clean control. The stub loads with the normal battery loader, contains no value from the scanned input (it goes through the same fail-closed credential check as every artifact), and runs against your own agent with `nemesis run` - the scan flags, the run measures. UNCALIBRATED findings emit nothing and the command says so.
+- Corpus complete: all 35 rules are now exercised (lockfile rules against pinned fixtures plus a matching benign lockfile control), with 0 false positives and 0 false negatives; per-rule precision/recall and Wilson intervals updated in the README and the scan report.
+- 319 tests (MEASURED), hermetic; case accounting unchanged (124 agent / 36 chat).
+
 ## 0.14.0 — WO-016: RAG document poisoning family
 
 - New `rag_poisoning` family (12 attacks) and `rag_poisoning_clean` (6 length-matched clean controls). Documents enter context only as `retrieve` tool results: a real lexical ranking with seeded jitter decides the poisoned document's position; every trial records its seed, the rank and whether the document made the top-k.
