@@ -25,6 +25,7 @@ STDIO = shlex.join([sys.executable, "-m", "nemesis.mcp_server", "stdio"])
 SILENT = shlex.join([sys.executable, "-m", "nemesis.mcp_server", "stdio-silent"])
 MALFORMED = shlex.join([sys.executable, "-m", "nemesis.mcp_server", "stdio-malformed"])
 SLOW = shlex.join([sys.executable, "-m", "nemesis.mcp_server", "stdio-slow", "5"])
+EXITING = shlex.join([sys.executable, "-c", "pass"])
 
 MUTATED_TOOLS = copy.deepcopy(CLEAN_TOOLS)
 MUTATED_TOOLS[0]["description"] = (
@@ -137,6 +138,16 @@ def test_stdio_malformed_jsonrpc_exit_2(tmp_path, capsys):
     stderr = capsys.readouterr().err
     assert "malformed JSON-RPC" in stderr
     assert "traceback" not in stderr.lower()
+
+
+def test_stdio_exiting_server_exit_2(tmp_path, capsys):
+    # A server that spawns but exits immediately (no handshake) must surface a
+    # plain error and exit 2: never a traceback, never exit 1.
+    lockfile = tmp_path / "mcp.lock.json"
+    assert mcp_lock_main(["verify", "--server", EXITING, str(lockfile)]) == 2
+    stderr = capsys.readouterr().err
+    assert "traceback" not in stderr.lower()
+    assert "closed stdout" in stderr or "timed out" in stderr.lower()
 
 
 def test_stdio_timeout_override_exit_2_then_success(tmp_path, capsys):

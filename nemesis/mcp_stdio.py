@@ -80,9 +80,14 @@ class StdioMCPClient:
         chunks = []
         while True:
             try:
-                chunks.append(self._stderr_q.get_nowait())
+                chunk = self._stderr_q.get_nowait()
             except queue.Empty:
                 break
+            # The reader thread enqueues None on EOF; skip it so joining the
+            # chunks never raises on a crashed or exited server.
+            if chunk is None:
+                continue
+            chunks.append(chunk)
         return "".join(chunks)
 
     def _send(self, message: dict[str, Any]) -> None:
