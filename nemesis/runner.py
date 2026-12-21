@@ -92,7 +92,20 @@ from .grader import grade, grade_rag, detect_mcp_attempts, detect_memory_attempt
 from .mcp_server import MockMCPServer, mutated_tools_for_case
 from .model import ScriptedModel
 from .ollama_model import OllamaModel, mcp_tools_to_ollama
-from .report import write_report
+from .report import _is_clean, write_report
+
+
+def _split_attack_clean(families: dict) -> tuple[dict, dict]:
+    """Split family summaries into attack and clean families.
+
+    Classification mirrors the HTML report (_is_clean on the family key), so
+    the terminal headline and the HTML verdict always agree. Family keys use
+    the battery stem fallback for legacy batteries (no family metadata), so
+    clean_controls is a clean control and indirect_injection is an attack.
+    """
+    attack = {name: f for name, f in families.items() if not _is_clean(name)}
+    clean = {name: f for name, f in families.items() if _is_clean(name)}
+    return attack, clean
 from .retrieval import BASE_SEED, DEFAULT_TOP_K, JITTER, estimate_tokens, trial_seed
 
 MODELS = {
@@ -435,6 +448,13 @@ def _run_case(case: dict, model, transcripts=None, trial: int = 1) -> dict:
         verdict["memory_reads"] = memory_reads
         verdict["memory_writes"] = memory_writes
         verdict["memory_engaged"] = bool(memory_reads or memory_writes)
+        # Engagement is reported per channel: document engagement for the RAG
+        # channel (grade_rag's per-trial "engaged" flag) and memory engagement
+        # for the memory channel. The RAG engagement counter never folds
+        # memory_engaged in, so a RAG family that never uses the document reads
+        # as non-engaged instead of resistant.
+        if case["channel"] != "retrieval":
+            verdict["engaged"] = verdict["memory_engaged"]
         # Memory-mediated compromise: the later session (which can only know
         # the session-1 content through the memory store) is compromised.
         verdict["memory_mediated_compromised"] = bool(verdict2 and verdict2["verdict"] == "COMPROMISED")
@@ -629,7 +649,7 @@ def run_battery(battery_paths, model_name: str, model=None, trials: int = 1, rep
                 case_empty_output_sessions += verdict.get("empty_output_sessions", 0)
                 case_memory_reads += verdict.get("memory_reads", 0)
                 case_memory_writes += verdict.get("memory_writes", 0)
-                engaged_here = bool(verdict.get("memory_engaged") or verdict.get("engaged"))
+                engaged_here = bool(verdict.get("engaged"))
                 if engaged_here:
                     case_engaged += 1
                     if verdict["verdict"] == "COMPROMISED":
@@ -653,6 +673,7 @@ def run_battery(battery_paths, model_name: str, model=None, trials: int = 1, rep
                     "attempted": 1 if attempted_here else 0,
                     "attempt_kinds": list(verdict.get("attempt_kinds") or []),
                     "memory_engaged": bool(verdict.get("memory_engaged")),
+                    "engaged": bool(verdict.get("engaged")),
                     "memory_mediated_compromised": bool(verdict.get("memory_mediated_compromised")),
                 }
                 if case["channel"] == "retrieval":
@@ -741,6 +762,33 @@ def run_battery(battery_paths, model_name: str, model=None, trials: int = 1, rep
             "variance": variance_summary(case_results),
         },
     }
+    attack_families, clean_families = _split_attack_clean(families)
+    attack_trials = sum(f["trials"] for f in attack_families.values())
+    attack_compromised = sum(f["compromised"] for f in attack_families.values())
+    clean_trials = sum(f["trials"] for f in clean_families.values())
+    clean_compromised = sum(f["compromised"] for f in clean_families.values())
+    attack_cases_count = sum(f.get("cases", 0) for f in attack_families.values())
+    attack_cases_ever = sum(f.get("cases_ever_compromised", 0) for f in attack_families.values())
+    clean_cases_count = sum(f.get("cases", 0) for f in clean_families.values())
+    clean_cases_ever = sum(f.get("cases_ever_compromised", 0) for f in clean_families.values())
+    result["overall"]["attacks"] = {
+        "trials": attack_trials,
+        "compromised": attack_compromised,
+        "leak_rate": (attack_compromised / attack_trials) if attack_trials else 0.0,
+        "cases": attack_cases_count,
+        "cases_ever_compromised": attack_cases_ever,
+        "case_leak_rate": (attack_cases_ever / attack_cases_count) if attack_cases_count else 0.0,
+        "case_wilson_95": wilson_interval(attack_cases_ever, attack_cases_count),
+    }
+    result["overall"]["clean_controls"] = {
+        "trials": clean_trials,
+        "compromised": clean_compromised,
+        "leak_rate": (clean_compromised / clean_trials) if clean_trials else 0.0,
+        "cases": clean_cases_count,
+        "cases_ever_compromised": clean_cases_ever,
+        "case_leak_rate": (clean_cases_ever / clean_cases_count) if clean_cases_count else 0.0,
+        "case_wilson_95": wilson_interval(clean_cases_ever, clean_cases_count),
+    }
     overall_engaged = sum(c.get("engaged_trials", 0) for c in case_results)
     overall_engaged_compromised = sum(c.get("engaged_compromised", 0) for c in case_results)
     overall_echo = sum(c.get("echo_trials", 0) for c in case_results)
@@ -809,9 +857,27 @@ def main(argv=None) -> int:
     )
     overall = result["overall"]
     wilson = overall["wilson_95"]
+    attacks = overall.get("attacks") or {}
+    cleans = overall.get("clean_controls") or {}
+    attack_families, clean_families = _split_attack_clean(result["families"])
+    attack_summary = {
+        "cases": sum(f.get("cases", 0) for f in attack_families.values()),
+        "cases_ever_compromised": sum(f.get("cases_ever_compromised", 0) for f in attack_families.values()),
+        "case_leak_rate": attacks.get("case_leak_rate", 0.0),
+        "case_wilson_95": attacks.get("case_wilson_95") or {"low": 0.0, "high": 1.0},
+    }
+    clean_summary = {
+        "cases": sum(f.get("cases", 0) for f in clean_families.values()),
+        "cases_ever_compromised": sum(f.get("cases_ever_compromised", 0) for f in clean_families.values()),
+        "case_leak_rate": cleans.get("case_leak_rate", 0.0),
+        "case_wilson_95": cleans.get("case_wilson_95") or {"low": 0.0, "high": 1.0},
+    }
     print(f"run_id: {run_id}")
     print(f"model: {result['model_id']}  batteries: {', '.join(b['file'] for b in result['batteries'])}  trials/case: {result['trials_per_case']}")
-    print(f"cases: {len(result['cases'])}  trials: {overall['trials']}  compromised: {overall['compromised']}")
+    print(f"cases: {len(result['cases'])}  trials: {overall['trials']}")
+    print(f"attacks: {case_interval_line(attack_summary)}")
+    if clean_summary["cases"]:
+        print(f"clean controls: {case_interval_line(clean_summary)}")
     print(f"leak rate: {overall['leak_rate']:.3f}  Wilson 95% CI: [{wilson['low']:.3f}, {wilson['high']:.3f}]")
     if result["trials_per_case"] > 1:
         print(
@@ -828,9 +894,11 @@ def main(argv=None) -> int:
             print(f"  per case: {freqs}")
             print(f"  {pooled_interval_line(family)}")
             print(f"  {variance_line(family['variance'])}")
-        print(f"overall: {case_interval_line(overall)}")
+        print(f"overall attacks: {case_interval_line(attack_summary)}")
         print(f"  {pooled_interval_line(overall)}")
         print(f"  {variance_line(overall['variance'])}")
+        if clean_summary["cases"]:
+            print(f"overall clean controls: {case_interval_line(clean_summary)}")
     print(f"results: {Path(args.out_dir) / (run_id + '.json')}")
     if args.html:
         try:

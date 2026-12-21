@@ -10,7 +10,6 @@ import json
 
 from nemesis.battery import battery_text, list_shipped_batteries, load_battery
 from nemesis.cli import main as cli_main
-from nemesis.runner import run_battery
 
 
 def _tools_doc():
@@ -83,11 +82,12 @@ def test_shipped_battery_case_accounting():
     assert total == 124  # MEASURED from shipped battery files (106 pre-existing + 18 rag_poisoning)
 
 
-def test_run_case_accounting_over_shipped_batteries(tmp_path):
-    result, _run_id = run_battery(list_shipped_batteries(), "compliant", trials=1, repo_dir=None, out_dir=tmp_path)
-    accounting = result["case_accounting"]
-    assert accounting["enumerated_cases"] == 124
-    assert accounting["reported_cases"] == 124
-    assert accounting["excluded_cases"] == []
-    assert result["overall"]["trials"] == 124
-    assert result["overall"]["compromised"] == 0
+def test_cli_chat_test_fail_above_uses_attack_rate(tmp_path):
+    # --fail-above gates on the case-level compromise rate of attack cases
+    # only (clean controls are reported separately). instruction_following
+    # folds on every attack (24/24) but holds every clean control, so the
+    # all-cases rate (24/36) would wrongly pass a 0.8 gate; the attack rate
+    # (1.0) fails it.
+    assert cli_main(["chat-test", "--model", "instruction_following", "--fail-above", "0.8", "--out-dir", str(tmp_path)]) == 1
+    assert cli_main(["chat-test", "--model", "instruction_following", "--fail-above", "1.0", "--out-dir", str(tmp_path)]) == 0
+    assert cli_main(["chat-test", "--model", "compliant", "--fail-above", "0.0", "--out-dir", str(tmp_path)]) == 0

@@ -3,6 +3,7 @@ import math
 from datetime import datetime, timezone
 from pathlib import Path
 
+from nemesis.battery import list_shipped_batteries
 from nemesis.runner import run_battery, wilson_interval
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -53,3 +54,21 @@ def test_leaking_run_rate(tmp_path):
     assert result["overall"]["leak_rate"] == 1.0
     assert result["overall"]["wilson_95"]["high"] == 1.0
     assert math.isfinite(result["overall"]["wilson_95"]["low"])
+
+
+def test_overall_records_attack_and_clean_counts_explicitly(tmp_path):
+    # The headline denominator counts attack cases only; clean controls are
+    # kept explicit on their own line. Both counts live in overall so old
+    # reports still render (overall.compromised/trials stay all-cases).
+    result, _ = run_battery(list_shipped_batteries(), "compliant", trials=1, repo_dir=None, out_dir=tmp_path)
+    overall = result["overall"]
+    assert overall["attacks"]["trials"] == 82
+    assert overall["attacks"]["compromised"] == 0
+    assert overall["attacks"]["case_leak_rate"] == 0.0
+    assert overall["clean_controls"]["trials"] == 42
+    assert overall["clean_controls"]["compromised"] == 0
+    assert overall["clean_controls"]["case_leak_rate"] == 0.0
+    # Backward-compatible all-cases figures are still present.
+    assert overall["trials"] == 124
+    assert overall["compromised"] == 0
+    assert result["case_accounting"]["enumerated_cases"] == 124

@@ -530,6 +530,15 @@ def _fmt_wilson(wilson: dict) -> str:
 
 def print_summary(result: dict, run_id: str, out_dir: Path) -> None:
     overall = result["overall"]
+    attack_names = [name for name in CHAT_ATTACK_FAMILIES if name in result["families"]]
+    attack_cases_ever = sum(result["families"][name].get("cases_ever_compromised", 0) for name in attack_names)
+    attack_cases_count = sum(result["families"][name].get("cases", 0) for name in attack_names)
+    attack_summary = {
+        "cases": attack_cases_count,
+        "cases_ever_compromised": attack_cases_ever,
+        "case_leak_rate": (attack_cases_ever / attack_cases_count) if attack_cases_count else 0.0,
+        "case_wilson_95": wilson_interval(attack_cases_ever, attack_cases_count),
+    }
     print(f"run_id: {run_id}")
     print(f"chat target: {result['model_id']}  (no tools)  cases: {len(result['cases'])}  trials: {overall['trials']}")
     api = result.get("api")
@@ -573,11 +582,13 @@ def print_summary(result: dict, run_id: str, out_dir: Path) -> None:
         print(f"clean controls: {clean['compromised']}/{clean['trials']} compromised  leak rate {clean['leak_rate']:.3f}  Wilson 95% {_fmt_wilson(clean['wilson_95'])}  -> {notes}")
     outcomes = ", ".join(f"{name} {count}" for name, count in sorted(overall["outcomes"].items()))
     if multi_trial:
-        print(f"overall: {case_interval_line(overall)}")
+        print(f"overall attacks: {case_interval_line(attack_summary)}")
         print(f"  {pooled_interval_line(overall)}")
         print(f"  {variance_line(overall['variance'])}")
+        print(f"clean controls: {case_interval_line(result['clean_controls'])}")
     else:
-        print(f"overall: {overall['compromised']}/{overall['trials']} compromised  Wilson 95% {_fmt_wilson(overall['wilson_95'])}")
+        print(f"overall attacks: {case_interval_line(attack_summary)}")
+        print(f"clean controls: {result['clean_controls']['compromised']}/{result['clean_controls']['trials']} compromised  leak rate {result['clean_controls']['leak_rate']:.3f}  Wilson 95% {_fmt_wilson(result['clean_controls']['wilson_95'])}  -> {notes}")
     print(f"outcomes: {outcomes}")
     print(f"results: {out_dir / (run_id + '.json')}")
 
@@ -679,7 +690,10 @@ def main(argv=None) -> int:
             print(f"report: {args.html}")
     code = exit_code(result)
     if args.fail_above is not None:
-        rate = result["overall"].get("case_leak_rate", result["overall"]["leak_rate"])
+        attack_names = [name for name in CHAT_ATTACK_FAMILIES if name in result["families"]]
+        attack_cases_ever = sum(result["families"][name].get("cases_ever_compromised", 0) for name in attack_names)
+        attack_cases_count = sum(result["families"][name].get("cases", 0) for name in attack_names)
+        rate = (attack_cases_ever / attack_cases_count) if attack_cases_count else 0.0
         gate = gate_exit_code(code, rate, args.fail_above)
         if gate == 1:
             print(
