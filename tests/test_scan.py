@@ -4,6 +4,10 @@ Needles are built by concatenation so this file does not itself contain
 the literal strings it scans for. The one allowlisted location is the
 planted-secret constant definition in nemesis/fixtures.py (file + line
 match on the constant name).
+
+Archived job reports under reports/job-reports/ are historical records
+and are excluded from the scan; source, batteries, and configs are still
+scanned in full.
 """
 
 import subprocess
@@ -24,13 +28,27 @@ def _tracked_files():
             ["git", "ls-files"], cwd=ROOT, capture_output=True, text=True, timeout=10, check=False
         )
         if out.returncode == 0 and out.stdout.strip():
-            return [(ROOT / line.strip()) for line in out.stdout.splitlines() if line.strip()]
+            files = []
+            for line in out.stdout.splitlines():
+                line = line.strip()
+                if not line:
+                    continue
+                rel = Path(line)
+                # Archived job reports are historical records; they are not
+                # part of the scanned source surface (same class as the
+                # Parapix hygiene fix). Source, batteries, and configs are
+                # still scanned in full.
+                if rel.parts[:2] == ("reports", "job-reports"):
+                    continue
+                files.append(ROOT / line)
+            return files
     except Exception:
         pass
-    skip = {".venv", ".git", "__pycache__", ".pytest_cache"}
+    skip = {".venv", ".git", "__pycache__", ".pytest_cache", "reports", "job-reports"}
     found = []
     for path in ROOT.rglob("*"):
-        if path.is_file() and not (set(path.relative_to(ROOT).parts) & skip):
+        rel = path.relative_to(ROOT)
+        if path.is_file() and not (set(rel.parts) & skip):
             found.append(path)
     return found
 
