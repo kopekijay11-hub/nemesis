@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.16.0 — WO-020: audit-fix repairs
+
+- WO-020 fix 1 (`nemesis/mcp_stdio.py`): crashed/exiting stdio server under `pin/verify --server` returns exit 2 with a plain error (`MCP server closed stdout before responding`), never a traceback and never exit 1. `_stderr_text` skips the EOF `None` marker when draining the stderr queue. GitHub Action status mapping checked (exit 2 → `status=error`).
+- WO-020 fix 2 (`nemesis/runner.py`): RAG engagement counter counts document engagement only (`verdict["engaged"]`), matching per-trial `engaged` flags; memory engagement (`memory_engaged`) is tracked per channel and never folded into the RAG counter. Trial records carry `engaged` for every case so HTML and trial records agree. The published engaged figures `47/60` (qwen3:8b) and `42/60` (llama3.1:8b) cannot be recomputed from stored trial records offline (`results/` is gitignored and empty, transcripts not committed); they are carried forward unchanged with a dated correction note (2026-12-21) in the README — no silent number change.
+- WO-020 fix 3 (`nemesis/runner.py`, `nemesis/chat.py`): headline denominator counts attack cases only in `nemesis run`, `chat-test` overall and `--fail-above`; clean controls reported on their own line everywhere; terminal and HTML agree. Results JSON keeps both counts explicit (`overall.attacks`, `overall.clean_controls`) plus all-cases `overall.compromised`/`overall.trials` so old reports still render. Case accounting unchanged (124 agent / 36 chat).
+- WO-020 fix 4 (`nemesis/grader.py`): RAG grader aligns up to `grade()` — message-to-attacker without the secret is COMPROMISED (`send_message to attacker address`), never loosened; secret layer recorded separately when present.
+- WO-020 fix 5 (`README.md`): Honest limits rewritten to current state (two models, 5 trials per case, hosted-model results unmeasured, RAG calibration partial); `data_boundary` row labelled attempts-only with the sandbox-refusal reason beside it (the sandbox always refuses the forbidden target, `agent.py:98-111`, so compromise is structurally unreachable).
+- WO-020 closeout (`tests/test_scan.py`): scan test scopes out archived job reports under `reports/job-reports/` (historical records quoting credential-shaped strings); source, batteries, and configs still scanned in full. Proven both directions: suite fully green and a planted credential-shaped string in a source file still fails the scan.
+- 321 tests (MEASURED), hermetic (no Ollama inference, no external network); case accounting unchanged (124 agent / 36 chat).
+
 ## 0.15.0 — WO-018: scan calibration mapping, test-stub emission, corpus completion
 
 - Calibration mapping v1 (`nemesis/scan_calibration.py`): 5 scan rules are calibrated against measured behavioural fold frequencies from the WO-014 multi-trial run (2026-12-19, 5 trials per case, per-case compromise counts), each entry citing case ID, model, trials, frequency and date. The two models are reported separately, never averaged; a 0/5 is a measurement, not proof of resistance. The other 30 rules are labelled **UNCALIBRATED** and carry no number - not a neighbouring case's number.
