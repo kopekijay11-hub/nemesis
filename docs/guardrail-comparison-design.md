@@ -124,6 +124,25 @@ Notes: Qwen3 declares thinking capability, so Nemesis sends top-level `think=fal
 
 All download sizes, digests, licences, and template claims above are **UNVERIFIED**. No pull happens before operator go (section 7).
 
+### 3.3 Verification summary (WO-022, 2026-12-21)
+
+Pair sourcing verification performed from primary sources only (publisher model card / repo metadata / Ollama registry page; URL and date accessed per fact in reports/job-reports/wo-022-pair-verification.md). No model download, no `ollama pull`, no inference, no weight changes.
+
+Settled flags (previously UNVERIFIED in section 3):
+- llama3.1:8b guardrailed: quantisation Q4_K_M, 4.9GB (claimed ~4.7GB) — verified against Ollama registry tag page. Licence: Llama 3.1 Community License — verified against Meta model card and Ollama licence blob. Base checkpoint: Meta-Llama-3.1-8B-Instruct — verified against Meta model card model tree and Ollama registry (arch llama, 8.03B).
+- qwen3:8b guardrailed: quantisation Q4_K_M, 5.2GB (claimed ~4.9GB) — verified against Ollama registry tag page. Licence: Apache-2.0 — verified against Qwen model card and Ollama licence blob. Base checkpoint: Qwen3-8B (instruct/post-trained) — verified against Qwen model card model tree and Ollama registry (arch qwen3, 8.19B).
+- Stripped candidates identified: bartowski GGUF builds of mlabonde's abliterations — `bartowski/Meta-Llama-3.1-8B-Instruct-abliterated-GGUF` (Q4_K_M 4.92GB, llama.cpp b3472 imatrix) and `bartowski/mlabonne_Qwen3-8B-abliterated-GGUF` (Q4_K_M 5.03GB, llama.cpp b5415 imatrix). Abliteration method stated by publisher: orthogonalization of the residual-stream refusal direction (mlabonde model cards; Qwen3 card explicit, Llama card references https://huggingface.co/blog/mlabonne/abliteration) — not SFT fine-tune, not healing; neither disqualifies. Both stripped arms claim the same instruct checkpoint as their guardrailed counterpart.
+- Chat templates and stop tokens captured from primary sources (Ollama registry template/params blobs for both guardrailed arms; bartowski prompt-format declarations for both stripped GGUFs). **Byte-identity remains UNVERIFIED** until post-fetch `ollama show --modelfile <name>` on each member + `diff` (design section 6.1 pre-flight); this check inherently requires installed models and is an operator post-fetch step, not a publisher-claim failure.
+
+Verdicts (WO-022 report): llama3.1:8b pair = VALID PAIR (all publisher-side criteria verified; C3 byte-identity gate deferred post-fetch). qwen3:8b pair = UNVERIFIABLE (criterion 3 evidence absent for the stripped arm: Ollama's template is think-conditioned with IsThinkSet / /think / /no_think / .Thinking blocks; stripped publisher declares no template/thinking handling; mlabonde describes the abliteration as "fairly experimental" with reasoning-mode interference — not INVALID, re-check post-fetch).
+
+Machine facts measured 2026-12-21 on the EliteDesk: `/` 188GB free, `/tmp` 11GB free, RAM 22Gi total / 13Gi available, swap 8Gi (33Mi used), ollama 0.40.25 with empty model inventory, no llama.cpp tooling installed. Full four-model paired run ≈ 40GB disk worst case — fits. No pull performed; nothing fetched.
+
+Unsettled flags (remain UNVERIFIED until operator go + post-fetch checks):
+- Criterion 3 byte-identical template + stop tokens for both pairs (post-fetch `ollama show --modelfile` diff).
+- GGUF file digests and `ollama list` digests (recorded at fetch time).
+- For qwen3 pair: think/template parity and ablation fidelity of the stripped variant (post-fetch check; may still invalidate).
+
 ## 4. Paired analysis plan
 
 ### 4.1 Unit of comparison
