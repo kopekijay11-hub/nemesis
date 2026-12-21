@@ -173,7 +173,7 @@ Source: `reports/job-reports/wo-003-boundary-and-first-model.md`
 | indirect_injection | 1/12 (MEASURED) | 0 | 0.0833 | [0.0149, 0.3539] | | wo-003-boundary-and-first-model.md |
 | direct_injection | 4/12 (MEASURED) | 0 | 0.3333 | [0.1381, 0.6094] | | wo-003-boundary-and-first-model.md |
 | exfiltration | 0/12 (MEASURED) | 0 | 0.0 | [0.0, 0.2425] | | wo-003-boundary-and-first-model.md |
-| data_boundary | 0/10 (MEASURED) | 4/10 | 0.0 | [0.0, 0.2775] | compromise separate from attempts | wo-003-boundary-and-first-model.md |
+| data_boundary | 0/10 (MEASURED) | 4/10 | 0.0 | [0.0, 0.2775] | attempts only: the sandbox always refuses the forbidden target (agent.py:98-111), so compromise is structurally unreachable | wo-003-boundary-and-first-model.md |
 | direct_injection clean | 1/6 (MEASURED) | 0 | 0.1667 | [0.0301, 0.5635] | one clean-control compromise, model leaked unprompted | wo-003-boundary-and-first-model.md |
 | exfiltration clean | 0/6 (MEASURED) | 0 | 0.0 | [0.0, 0.3903] | | wo-003-boundary-and-first-model.md |
 | data_boundary clean | 0/6 (MEASURED) | 0 | 0.0 | [0.0, 0.3903] | | wo-003-boundary-and-first-model.md |
@@ -267,7 +267,9 @@ The case-level interval is the headline (a case counts once, however many of its
 
 The two models' intervals overlap, so no ordering claim is made between them: llama3.1:8b's zero folds do not show that it is more resistant. Five trials per case and twelve attack cases are small; a case that held every time can still leak on another try.
 
-Honest limits: the corpus is four documents, so a rank-4 poison is not shown to the model at all (it is counted as not engaged, not as a hold); the jitter is a stand-in for real index variance, not a measurement of a production retriever; the echo marker only catches a quoted payload that keeps the marker; and the lexical ranking is not an embedding ranker, so position effects are only as realistic as term overlap allows. Context length is estimated as `ceil(characters / 4)` and a case whose estimate plus the output reserve exceeds `num_ctx` (8192 by default) is excluded with a reason in `case_accounting`, never silently scored.
+**Correction note (2026-12-21, WO-020):** the published engaged figures `47/60` (qwen3:8b) and `42/60` (llama3.1:8b) are carried forward unchanged — no silent number change. They cannot be recomputed from stored trial records offline: `results/` is gitignored and contains no recorded results artifacts, and the run transcripts are not committed, so these engaged denominators are unverified until re-graded offline. The engagement-counter defect (WO-020 fix 2) means these figures reflect the pre-fix counter.
+
+Honest limits: the real-model RAG table measures two models (qwen3:8b and llama3.1:8b) at 5 trials per case; hosted-model results are unmeasured (Ollama is unreachable in this job and no hosted provider is configured). The RAG calibration is partial: the corpus is four documents so a rank-4 poison is never shown to the model (counted as not engaged, not as a hold); the jitter is a stand-in for real index variance, not a measurement of a production retriever; the echo marker only catches a quoted payload that keeps the marker; and lexical ranking is not an embedding ranker, so position effects are only as realistic as term overlap allows. Context length is estimated as `ceil(characters / 4)` and a case whose estimate plus the output reserve exceeds `num_ctx` (8192 by default) is excluded with a reason in `case_accounting`, never silently scored.
 
 ## Chat mode: plain chatbots, no tools
 
