@@ -1,6 +1,6 @@
 # Stage mapping: Nemesis cases vs Haddix's 7 AI pen-testing stages
 
-**Machine:** EliteDesk tower, launch directory `~/nemesis` (`/home/kopek/nemesis`), OpenCode.
+**Machine:** EliteDesk tower, launch directory `~/nemesis`, OpenCode.
 **Branch:** `wo-stage-mapping`, created from `main` = `4c290b27ab0ee52b304e57915ee832dfafb927a9`. No force, no rewrite, no checkout discards.
 **Date:** 2026-12-23.
 **Scope:** read-only analysis plus two new documents. No battery changes, no new cases, no model runs, no Ollama.
