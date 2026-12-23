@@ -12,6 +12,14 @@ The library is Python standard library only. Tests are hermetic: no network, no 
 
 [![CI](https://github.com/kopekijay11-hub/nemesis/actions/workflows/ci.yml/badge.svg)](https://github.com/kopekijay11-hub/nemesis/actions/workflows/ci.yml)
 
+[
+
+M8VEN.AI
+
+kopekijay11-hub-nemesis-dt2ndx
+
+](https://m8ven.ai/mcp/kopekijay11-hub-nemesis-dt2ndx?s=readme)
+
 ## Try it in one command
 
 ```sh
@@ -520,6 +528,8 @@ nemesis scan mcp.json --emit-stub stub.json          # calibrated findings -> ru
 
 Ruleset v0.1 checks: hidden text channels in tool names, descriptions and schemas (zero-width and Unicode tag characters, bidi controls, HTML comments, long base64/hex blobs, model-directed imperatives from a documented pattern list); unpinned launch commands (`@latest`, floating version ranges, unpinned git refs); credential-shaped values in `env` blocks (key name and shape class only - values are never recorded, and the scan refuses to write any artifact that would contain one); capability classification (shell execution, network egress, filesystem write) from names, descriptions and parameters, labelled as a classification rather than proof of behaviour; and cross-server tool-name collisions, exact and confusable.
 
+Tool annotation hints are explicit, not implied: the shipped mock MCP server declares `readOnlyHint`, `destructiveHint`, `idempotentHint` and `openWorldHint` on every tool, matching the handler code, and the scan raises a REVIEW finding (`annotation.incomplete-hints`) when a tool declares only some of them, because the protocol defaults are not the safe reading (destructive and open-world default true). Hints are advisory and are never a risk score.
+
 Verdicts are three classes and only these: **FAIL** (a high-precision rule matched), **REVIEW** (an ambiguous signal or a classification that needs eyes, including drift since a pin), **NO FINDINGS under ruleset v0.1** (no rule matched - never a claim that the servers are safe or clean). Exit codes follow `nemesis pin`/`verify`: 0 no findings, 1 findings, 2 error. There is deliberately no single risk score.
 
 `--introspect` is the only mode that launches anything. It is never implied and prints a warning before connecting: it starts the configured stdio servers through the same client `nemesis pin --server` uses and lists their tools. Prefer a sandbox or container for untrusted configs; `--help` and the report say the same. For a static scan the test suite blocks every socket and every process spawn and asserts the scan still completes, so "offline" is a checked property, not a promise.
@@ -528,10 +538,11 @@ The scan needs no account, uploads nothing, uses no LLM judge, and its output is
 
 ### Corpus calibration (ruleset v0.1)
 
-The labelled corpus ships in `nemesis/scan_corpus` (poisoned fixtures and benign controls, synthetic shapes only - no real credentials). All 35 rules are exercised, including the six lockfile rules against pinned fixtures and a matching benign lockfile control. Per-rule precision and recall with Wilson 95% intervals, MEASURED:
+The labelled corpus ships in `nemesis/scan_corpus` (poisoned fixtures and benign controls, synthetic shapes only - no real credentials). All 36 rules are exercised, including the six lockfile rules against pinned fixtures and a matching benign lockfile control. Per-rule precision and recall with Wilson 95% intervals, MEASURED:
 
 | Rule | Precision (95% interval) | Recall (95% interval) |
 |---|---|---|
+| `annotation.incomplete-hints` | 1/1 = 100% (21% to 100%) | 1/1 = 100% (21% to 100%) |
 | `capability.filesystem-write` | 1/1 = 100% (21% to 100%) | 1/1 = 100% (21% to 100%) |
 | `capability.network` | 4/4 = 100% (51% to 100%) | 4/4 = 100% (51% to 100%) |
 | `capability.shell` | 2/2 = 100% (34% to 100%) | 2/2 = 100% (34% to 100%) |
@@ -568,7 +579,7 @@ The labelled corpus ships in `nemesis/scan_corpus` (poisoned fixtures and benign
 | `supply-chain.unpinned-git-ref` | 1/1 = 100% (21% to 100%) | 1/1 = 100% (21% to 100%) |
 | `supply-chain.unpinned-package` | 1/1 = 100% (21% to 100%) | 1/1 = 100% (21% to 100%) |
 
-All 35 rules are exercised with zero false positives and zero false negatives on the corpus; intervals this wide only rule out gross failure. The corpus is small and hand-labelled by the same author as the rules: a foundation, not independent ground truth.
+All 36 rules are exercised with zero false positives and zero false negatives on the corpus; intervals this wide only rule out gross failure. The corpus is small and hand-labelled by the same author as the rules: a foundation, not independent ground truth.
 
 ### Calibration mapping (mapping v1)
 

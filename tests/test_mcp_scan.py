@@ -372,7 +372,7 @@ def test_corpus_is_calibrated_and_fully_labelled():
     calibration = calibration_result["per_rule"]
     exercised = [entry for entry in calibration.values() if entry["exercised"]]
     assert calibration_result["rules_exercised"] == calibration_result["rules_total"]
-    assert len(exercised) == len(rules.rule_ids()) == 35
+    assert len(exercised) == len(rules.rule_ids()) == 36
     for entry in exercised:
         assert entry["false_positives"] == 0, entry
         assert entry["false_negatives"] == 0, entry

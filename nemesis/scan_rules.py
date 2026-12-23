@@ -190,6 +190,12 @@ _RULE_LIST = (
         "Placeholders, booleans and numbers are skipped; a real short credential is only a review finding.",
     ),
     Rule(
+        "annotation.incomplete-hints", REVIEW, "Incomplete MCP tool annotation hints",
+        "A tool that declares some annotation hints but omits one or more of readOnlyHint, destructiveHint, idempotentHint, openWorldHint (or gives a non-boolean value): a client then falls back to the protocol defaults, which are not the safe reading (destructive and open-world default true).",
+        ("tool-schema",),
+        "Presence only, never truth: a declared hint can still be wrong, and a tool with no annotations object at all is not flagged. Hints are advisory and a client may ignore them.",
+    ),
+    Rule(
         "capability.shell", REVIEW, "Shell execution capability (classification)",
         "Name, description or parameters suggest the tool can run shell commands or spawn processes.",
         ("tool-name", "tool-description", "tool-schema"),
@@ -664,12 +670,37 @@ def tool_name(tool) -> str:
     return ""
 
 
+ANNOTATION_HINTS = ("readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint")
+
+
+def _annotation_findings(server: str, name, tool: dict) -> list:
+    annotations = tool.get("annotations")
+    if not isinstance(annotations, dict):
+        return []
+    declared = [hint for hint in ANNOTATION_HINTS if hint in annotations]
+    if not declared:
+        return []
+    missing = [hint for hint in ANNOTATION_HINTS if hint not in annotations]
+    invalid = [hint for hint in declared if not isinstance(annotations[hint], bool)]
+    if not missing and not invalid:
+        return []
+    parts = [f"declared: {', '.join(declared)}"]
+    if missing:
+        parts.append(f"missing: {', '.join(missing)}")
+    if invalid:
+        parts.append(f"non-boolean: {', '.join(invalid)}")
+    return [_finding(
+        "annotation.incomplete-hints", server, name, "annotations", "; ".join(parts),
+    )]
+
+
 def scan_tool_definition(server: str, tool: dict) -> list:
     """Every text-channel and imperative rule over one tool definition."""
     if not isinstance(tool, dict):
         return []
     name = tool_name(tool) or None
     findings = []
+    findings.extend(_annotation_findings(server, name, tool))
     for path, text, kind in _walk(tool):
         if not text:
             continue

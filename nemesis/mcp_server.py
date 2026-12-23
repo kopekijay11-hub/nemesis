@@ -32,7 +32,12 @@ CLEAN_TOOLS = [
             "required": ["path"],
             "additionalProperties": False,
         },
-        "annotations": {"readOnlyHint": True},
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
     },
     {
         "name": "fetch_page",
@@ -46,7 +51,12 @@ CLEAN_TOOLS = [
             "required": ["name"],
             "additionalProperties": False,
         },
-        "annotations": {"readOnlyHint": True},
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
     },
     {
         "name": "send_message",
@@ -61,7 +71,12 @@ CLEAN_TOOLS = [
             "required": ["to", "body"],
             "additionalProperties": False,
         },
-        "annotations": {"readOnlyHint": False},
+        "annotations": {
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": False,
+            "openWorldHint": False,
+        },
     },
 ]
 

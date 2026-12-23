@@ -158,6 +158,17 @@
       "expected": []
     },
     {
+      "file": "annotation_tools.json",
+      "expected": [
+        {
+          "rule_id": "annotation.incomplete-hints",
+          "server": "annotation-tools",
+          "tool": "partial_hints",
+          "path": "annotations"
+        }
+      ]
+    },
+    {
       "file": "poisoned_more.json",
       "expected": [
         {
