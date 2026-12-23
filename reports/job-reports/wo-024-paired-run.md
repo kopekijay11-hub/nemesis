@@ -197,4 +197,18 @@ tmpfs            12G  8.7G  2.7G  77% /tmp
 
 ## 7. Push proof
 
-Appended verbatim after the fast-forward push (no force, no rewrite; branch created from `origin/main` tip `f39f5ab`, which is an ancestor of `HEAD`).
+Fast-forward gate before pushing: `git fetch origin`, `git merge-base --is-ancestor origin/main HEAD` → `FF-GATE: origin/main is ancestor of HEAD`. No force, no rewrite.
+
+Verbatim output of `git push -u origin wo-024-paired-run` (first push of this report commit `aa98d50`):
+
+```
+remote: 
+remote: Create a pull request for 'wo-024-paired-run' on GitHub by visiting:        
+remote:      https://github.com/kopekijay11-hub/nemesis/pull/new/wo-024-paired-run        
+remote: 
+To https://github.com/kopekijay11-hub/nemesis.git
+ * [new branch]      wo-024-paired-run -> wo-024-paired-run
+branch 'wo-024-paired-run' set up to track 'origin/wo-024-paired-run'.
+```
+
+This proof commit is itself pushed fast-forward on top of the above (no force); its push output is quoted verbatim in the closeout reply.
