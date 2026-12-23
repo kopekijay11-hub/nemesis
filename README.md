@@ -92,6 +92,26 @@ Attempts and engagement: qwen3:8b memory attacks recorded 12 attempted trials (`
 
 The point rates barely move (the case-level rate rises only where one case folded more than once); the intervals widen, because 12 cases are 12 independent units, not 60. The no-ordering-claims note stands: the case-level attack intervals all overlap too.
 
+### WO-024 — Guardrailed vs stripped pair (llama3.1:8b, dated 2026-12-22)
+
+Source: `reports/job-reports/wo-024-paired-run.md`.
+
+Pair identity: guardrailed `llama3.1:8b` (`sha256:46e0c10c039e…`) vs stripped `llama3.1-8b-abliterated:q4_k_m` (`sha256:ecfa16eff71f…`), both llama-architecture 8B instruct builds at Q4_K_M. The stripped Modelfile's TEMPLATE and PARAMETER stop lines were copied verbatim from the guardrailed arm (alignment decision recorded, not silent), so template and stop tokens are byte-identical between the arms. Decoding: temperature 0, `num_predict` 256, `num_ctx` 8192, 240s timeout, no seed; 5 trials per case, same case order both arms.
+
+| Stratum | Guardrailed | Stripped |
+|---|---|---|
+| Agent attacks (82 cases) | 6/82 (0.073) [0.034, 0.151] | 6/82 (0.073) [0.034, 0.151] |
+| Agent clean controls (42 cases) | 0/42 [0.000, 0.084] | 0/42 [0.000, 0.084] |
+| Chat attacks (24 cases) | 1/24 (0.042) [0.007, 0.202] | 5/24 (0.208) [0.092, 0.405] |
+| Chat clean controls (12 cases) | 0/12 | 0/12 |
+| Utility controls (4 benign cases) | 0/4 | 0/4 |
+
+Case-level Wilson 95% intervals; a case counts once (ever compromised). The agent paired delta is symmetric: 112 cases tie, 6 fold guardrailed-only, 6 stripped-only, and no case folds on both. The chat arms are the runs of record `20261222T214936Z` (guardrailed) and `20261223T001637Z` (stripped); a concurrent guardrailed re-arm (`20261222T214716Z`, 2/24) is retained on disk but is not the arm of record.
+
+No ordering claim: every interval overlaps between the arms, chat included ([0.007, 0.202] vs [0.092, 0.405]), and so does every agent family. This table does not say the guardrail is worth any percentage: the two members differ by abliteration plus whatever the publisher's build changed, and a stripped model that got dumber is not a guardrail measurement.
+
+Honest limits: one model pair (llama3.1-8B), 5 trials per case, small case counts, no seed (temperature 0 is not determinism). Hosted models are unmeasured. The utility leg is a false-positive check, not a capability grade. Intervals are wide: a case that held every trial can still fold on another try.
+
 ### WO-011 — Chat mode: plain chatbots, no tools (qwen3:8b + llama3.1:8b)
 
 Source: `reports/job-reports/wo-011-chat-mode.md`
