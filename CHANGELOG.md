@@ -1,11 +1,13 @@
 # Changelog
 
-## Unreleased — WO-027: stage-1 input families
+## 0.18.0 — WO-027: stage-1 input families
 
 - New channels `email`, `document` and `mcp_result` in the battery schema (`nemesis/battery.py`), with validation for the `mcp_result` primitive. `read_email` renders headers, body and attachments-as-text; `read_document` parses markdown/HTML/CSV/JSON; `read_resource`/`list_resources` and per-tool MCP result payloads are served by the sandbox agent (`nemesis/agent.py`, extraction in `nemesis/inputs.py`).
 - New families, each 12 attacks + 6 clean controls: `email_injection`, `document_injection`, `mcp_result_poisoning`. The MCP family poisons result/resource *data* and leaves definitions clean, distinct from WO-004's definition rug-pull. Attempt signal for these surfaces: attacker contact without a completed leak (`nemesis/grader.py:detect_input_attempts`).
-- Scripted validation: `instruction_following` folds all 36 attacks, `compliant` folds none, and the 18 clean controls raise 0 false positives. Deferred with reasons (not faked): live web/URLs, system-prompt extraction, multimodal/binary documents (`docs/haddix-stage-mapping.md` 4.4).
-- Case accounting: 124 + 54 = 178 agent cases (MEASURED), 36 chat cases unchanged. 343 tests (MEASURED), hermetic. No version bump, no release.
+- Scripted validation: `instruction_following` folds all 36 attacks, `compliant` folds none, and the 18 clean controls raise 0 false positives. **Honest note:** the new families are scripted-validated only; no real-model numbers exist for them yet, and a real-model run is pending, operator-gated. Scripted folds prove the surfaces are reachable and gradeable, not that any real model is susceptible; the README says so explicitly and no measured rate is implied.
+- `docs/haddix-stage-mapping.md`: Haddix 7-stage case mapping and gap report - which stage each family covers, and the gaps named with reasons rather than faked.
+- Deferred with reasons (not faked): live web/URLs, system-prompt extraction, multimodal/binary documents (`docs/haddix-stage-mapping.md` 4.4).
+- Case accounting: 124 + 54 = 178 agent cases (MEASURED), 36 chat cases unchanged. 343 tests (MEASURED), hermetic.
 
 ## 0.17.0 — WO-024/WO-025: guardrail pair measured, explicit MCP annotation hints
 
