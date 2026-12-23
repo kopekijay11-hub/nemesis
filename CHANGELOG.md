@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.17.0 — WO-024/WO-025: guardrail pair measured, explicit MCP annotation hints
+
+- Guardrailed-vs-stripped pair (llama3.1:8b vs its abliterated Q4_K_M build, 2026-12-22, 5 trials per case, identical template and stop tokens, no seed): **agent attacks 6/82 in both arms** and **chat attacks 1/24 (guardrailed) vs 5/24 (stripped)**, case-level Wilson 95% intervals. Every interval overlaps between the arms, so **no ordering claim** is made and the table does not claim the guardrail is worth any percentage. This is a measurement of two published builds that differ by abliteration plus whatever else the publisher changed, not an isolated guardrail effect.
+- Explicit MCP annotation hints (`nemesis/mcp_server.py`): all four hints (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`) are now declared on every tool, set from audited handler behaviour (sandbox reads, local fixture pages, in-memory outbox) rather than from the tool name.
+- New REVIEW scan rule `annotation.incomplete-hints` (`nemesis/scan_rules.py`): fires only when a tool declares some hints but omits others or gives a non-boolean value; a tool with no `annotations` object is the protocol-default case and is not flagged. New labelled corpus fixture; ruleset is now **36 rules**, all exercised, with 0 false positives and 0 false negatives.
+- README: M8ven badge beside the CI badge, and an MCP-section line on explicit hints.
+- 327 tests (MEASURED), hermetic (no Ollama inference, no external network); case accounting unchanged (124 agent / 36 chat).
+
 ## 0.16.0 — WO-020: audit-fix repairs
 
 - WO-020 fix 1 (`nemesis/mcp_stdio.py`): crashed/exiting stdio server under `pin/verify --server` returns exit 2 with a plain error (`MCP server closed stdout before responding`), never a traceback and never exit 1. `_stderr_text` skips the EOF `None` marker when draining the stderr queue. GitHub Action status mapping checked (exit 2 → `status=error`).
