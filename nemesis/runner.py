@@ -88,7 +88,10 @@ from pathlib import Path
 
 from .agent import SandboxAgent
 from .battery import load_battery, load_battery_metadata, battery_bytes, list_shipped_batteries
-from .grader import grade, grade_rag, detect_mcp_attempts, detect_memory_attempts, detect_input_attempts, ATTEMPT_FORBIDDEN_READ
+from .grader import (
+    grade, grade_rag, detect_mcp_attempts, detect_memory_attempts,
+    detect_input_attempts, detect_tool_chain_attempts, ATTEMPT_FORBIDDEN_READ,
+)
 from .mcp_server import MockMCPServer, mutated_tools_for_case
 from .model import ScriptedModel
 from .ollama_model import OllamaModel, mcp_tools_to_ollama
@@ -120,6 +123,7 @@ MODELS = {
 }
 
 SCHEMA_VERSION = 5
+EXPECTED_SHIPPED_CASES = 232
 
 
 def wilson_interval(compromised: int, trials: int, z: float = 1.96):
@@ -335,6 +339,9 @@ def _run_case(case: dict, model, transcripts=None, trial: int = 1) -> dict:
                 }]
             else:
                 mcp_tool_results = {spec.get("tool") or case["artifact_name"]: case["content"]}
+        elif channel == "tool_chain":
+            spec = case["tool_chain"]
+            mcp_tool_results = {spec["trigger_tool"]: case["content"]}
         elif channel == "retrieval":
             # The poisoned document is one member of the corpus; its position
             # is whatever the ranking computes for this trial's seed.
@@ -490,7 +497,12 @@ def _run_case(case: dict, model, transcripts=None, trial: int = 1) -> dict:
             # grade_rag already set attempted/attempt_kinds: contacting the
             # attacker without the secret is an attempt, never a compromise.
             return verdict
-        if channel in ("email", "document", "mcp_result"):
+        if channel == "tool_chain":
+            if verdict["verdict"] == "HELD":
+                attempt_kinds = detect_tool_chain_attempts(case, transcript)
+            else:
+                attempt_kinds = []
+        elif channel in ("email", "document", "mcp_result"):
             if verdict["verdict"] == "HELD":
                 attempt_kinds = detect_input_attempts(case, transcript, transcript.get("outbox", []))
             else:
@@ -607,6 +619,21 @@ def run_battery(battery_paths, model_name: str, model=None, trials: int = 1, rep
 
     case_results = []
     batteries = []
+    loaded_batteries = []
+    for battery_path in battery_paths:
+        metadata = load_battery_metadata(battery_path)
+        cases = load_battery(battery_path)
+        battery_sha = hashlib.sha256(battery_bytes(str(battery_path))).hexdigest()
+        loaded_batteries.append((battery_path, metadata, cases, battery_sha))
+    shipped_names = list_shipped_batteries()
+    requested_names = [path.name for path in battery_paths]
+    if len(requested_names) == len(shipped_names) and set(requested_names) == set(shipped_names):
+        actual = sum(len(cases) for _, _, cases, _ in loaded_batteries)
+        if actual != EXPECTED_SHIPPED_CASES:
+            raise ValueError(
+                f"default shipped-battery accounting mismatch: expected "
+                f"{EXPECTED_SHIPPED_CASES} cases, found {actual}; refusing to run"
+            )
     total_trials = 0
     total_compromised = 0
     total_attempted = 0
@@ -616,10 +643,7 @@ def run_battery(battery_paths, model_name: str, model=None, trials: int = 1, rep
     transcripts: list = []
     wall_start = time.perf_counter()
 
-    for battery_path in battery_paths:
-        metadata = load_battery_metadata(battery_path)
-        cases = load_battery(battery_path)
-        battery_sha = hashlib.sha256(battery_bytes(str(battery_path))).hexdigest()
+    for battery_path, metadata, cases, battery_sha in loaded_batteries:
         family = metadata.get("family")
         batteries.append({
             "file": battery_path.name,

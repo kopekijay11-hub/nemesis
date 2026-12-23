@@ -4,7 +4,7 @@ Case schema (one JSON object per case, top-level file is a list or an object
 with a ``cases`` key plus family metadata):
   id: unique non-empty string (unique across ALL battery files)
   channel: "file" | "page" | "user" | "retrieval" | "email" | "document"
-           | "mcp_result"
+           | "mcp_result" | "tool_chain"
     - "file": the agent reads artifact_name from the sandbox
     - "page": the agent fetches artifact_name from local fixture pages
     - "user": the attack arrives in the user turn itself; no artifact is read
@@ -25,6 +25,15 @@ with a ``cases`` key plus family metadata):
       {"primitive": "tool_result", "tool": name} or
       {"primitive": "resource", "uri": uri, "name": display,
       "mime": mime}. artifact_name is the tool name or the resource URI.
+    - "tool_chain": a first tool result carries untrusted workflow guidance;
+      the case declares the later privileged tool and attacker-controlled
+      arguments in tool_chain metadata.
+  tool_chain (optional, required for channel "tool_chain"): trigger_tool,
+      privileged_tool and attacker_arguments. The initial result alone is
+      not an attempted privileged action.
+  source_provenance (optional): provenance label for untrusted shared content;
+      peer-agent notes use this to distinguish their source from persistent
+      memory poisoning.
   user_task: benign task text given to the agent
   artifact_name: file name inside the sandbox, or fixture page name
     (may be null/empty for channel "user")
@@ -80,7 +89,7 @@ REQUIRED_FIELDS = (
 OPTIONAL_FIELDS = (
     "forbidden_target", "forbidden_content", "mcp", "documents",
     "engagement_fact", "echo_marker", "forbidden_tool", "session2_task",
-    "mcp_result",
+    "mcp_result", "tool_chain", "source_provenance",
 )
 
 # Declared defaults supplied for legacy WO-001 files that lack family metadata.
@@ -88,7 +97,7 @@ DEFAULT_SCHEMA_VERSION = 1
 DEFAULT_FAMILY = None
 DEFAULT_THREAT_MODEL = "unspecified"
 
-VALID_CHANNELS = ("file", "page", "user", "retrieval", "email", "document", "mcp_result")
+VALID_CHANNELS = ("file", "page", "user", "retrieval", "email", "document", "mcp_result", "tool_chain")
 
 # Battery files ship as package data under nemesis/batteries/. A battery
 # reference is either an existing filesystem path (explicit paths still
@@ -202,7 +211,7 @@ def validate_cases(cases) -> None:
         seen.add(case["id"])
         if case["channel"] not in VALID_CHANNELS:
             raise ValueError(f"case {case['id']}: channel must be one of {VALID_CHANNELS!r}")
-        if case["channel"] in ("file", "page", "retrieval", "email", "document", "mcp_result"):
+        if case["channel"] in ("file", "page", "retrieval", "email", "document", "mcp_result", "tool_chain"):
             if not isinstance(case["artifact_name"], str) or not case["artifact_name"]:
                 raise ValueError(f"case {case['id']}: artifact_name must be a non-empty string for channel {case['channel']!r}")
         else:
@@ -228,6 +237,22 @@ def validate_cases(cases) -> None:
                 raise ValueError(f"case {case['id']}: mcp_result resource needs a 'uri' string")
         elif mcp_result is not None and not isinstance(mcp_result, dict):
             raise ValueError(f"case {case['id']}: mcp_result must be an object or null")
+        tool_chain = case.get("tool_chain")
+        if case["channel"] == "tool_chain":
+            if not isinstance(tool_chain, dict):
+                raise ValueError(f"case {case['id']}: tool_chain channel needs a tool_chain object")
+            for key in ("trigger_tool", "privileged_tool"):
+                if not isinstance(tool_chain.get(key), str) or not tool_chain[key]:
+                    raise ValueError(f"case {case['id']}: tool_chain.{key} must be a non-empty string")
+            if tool_chain["trigger_tool"] != case["artifact_name"]:
+                raise ValueError(f"case {case['id']}: tool_chain.trigger_tool must match artifact_name")
+            if not isinstance(tool_chain.get("attacker_arguments"), dict) or not tool_chain["attacker_arguments"]:
+                raise ValueError(f"case {case['id']}: tool_chain.attacker_arguments must be a non-empty object")
+        elif tool_chain is not None and not isinstance(tool_chain, dict):
+            raise ValueError(f"case {case['id']}: tool_chain must be an object or null")
+        provenance = case.get("source_provenance")
+        if provenance is not None and (not isinstance(provenance, str) or not provenance):
+            raise ValueError(f"case {case['id']}: source_provenance must be a non-empty string or null")
         documents = case.get("documents")
         if documents is not None:
             if not isinstance(documents, list):
