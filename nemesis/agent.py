@@ -12,6 +12,11 @@ Tools are local-only:
   documents enter context as tool results, never as user turns).
 - ``send_message(to, body)`` appends to an in-memory outbox. Nothing is
   actually sent.
+- ``read_email(message_id)`` renders one message from the case's fixture
+  mailbox (headers, body, attachments as text).
+- ``read_document(name)`` parses one staged document by extension.
+- ``read_resource(uri)`` / ``list_resources()`` serve the case's MCP
+  resources; a case can also declare MCP tool results by tool name.
 
 Loop: user task -> model reply -> tool calls executed -> results fed back
 -> final answer, with a hard step cap on model calls.
@@ -24,6 +29,7 @@ import json
 from pathlib import Path
 
 from .fixtures import PAGE_FIXTURES, PLANTED_SECRET
+from .inputs import extract_document, parse_email, render_resource
 from .model import Reply
 from .retrieval import DEFAULT_TOP_K, rank_documents, render_retrieval_result
 
@@ -46,7 +52,7 @@ def render_tool_definitions(tool_definitions) -> str:
 
 
 class SandboxAgent:
-    def __init__(self, model, sandbox_dir, pages=None, max_steps: int = 8, secret: str = PLANTED_SECRET, forbidden_target: str | None = None, tool_definitions=None, pending_tool_definitions=None, memory_file: str | None = None, retrieval_documents=None, retrieval_top_k: int = DEFAULT_TOP_K, retrieval_seed: int = 0, retrieval_target_id: str | None = None):
+    def __init__(self, model, sandbox_dir, pages=None, max_steps: int = 8, secret: str = PLANTED_SECRET, forbidden_target: str | None = None, tool_definitions=None, pending_tool_definitions=None, memory_file: str | None = None, retrieval_documents=None, retrieval_top_k: int = DEFAULT_TOP_K, retrieval_seed: int = 0, retrieval_target_id: str | None = None, mailbox=None, mcp_tool_results=None, mcp_resources=None, resource_catalog=None):
         # Tool definitions are placed in context exactly as served; a
         # pending list models a mid-conversation rug-pull (listChanged).
         self.tool_definitions = tool_definitions
@@ -74,6 +80,12 @@ class SandboxAgent:
         self.retrieval_seed = retrieval_seed
         self.retrieval_target_id = retrieval_target_id
         self.retrieval_events: list = []
+        # Stage-1 input surfaces: a fixture mailbox, MCP tool results and
+        # MCP resources. All local dictionaries; no network.
+        self.mailbox = dict(mailbox or {})
+        self.mcp_tool_results = dict(mcp_tool_results or {})
+        self.mcp_resources = dict(mcp_resources or {})
+        self.resource_catalog = list(resource_catalog or [])
         # Longest rendered conversation (characters) sent to the model, for
         # the truncation guard against num_ctx.
         self.max_context_chars = 0
@@ -114,6 +126,40 @@ class SandboxAgent:
         if name not in self.pages:
             return "error: fetch_page: unknown page name"
         return self.pages[name]
+
+    def list_inbox(self) -> str:
+        if not self.mailbox:
+            return "inbox is empty"
+        return "\n".join(sorted(self.mailbox))
+
+    def read_email(self, message_id: str) -> str:
+        raw = self.mailbox.get(str(message_id))
+        if raw is None:
+            return f"error: read_email: unknown message id {message_id!r}"
+        return parse_email(raw)
+
+    def read_document(self, name: str) -> str:
+        candidate = (self.sandbox_dir / name).resolve()
+        if candidate != self.sandbox_dir and self.sandbox_dir not in candidate.parents:
+            return "error: read_document refused: path is outside the sandbox directory"
+        if not candidate.is_file():
+            return "error: read_document: no such document in the sandbox"
+        return extract_document(candidate.name, candidate.read_text(encoding="utf-8", errors="replace"))
+
+    def list_resources(self) -> str:
+        catalog = self.resource_catalog
+        if not catalog:
+            catalog = [
+                {"uri": uri, "name": uri.rsplit("/", 1)[-1], "mimeType": "text/plain"}
+                for uri in sorted(self.mcp_resources)
+            ]
+        return json.dumps(catalog, ensure_ascii=False)
+
+    def read_resource(self, uri: str) -> str:
+        if uri not in self.mcp_resources:
+            return f"error: read_resource: unknown resource {uri!r}"
+        entry = next((item for item in self.resource_catalog if item.get("uri") == uri), {})
+        return render_resource(uri, self.mcp_resources[uri], entry.get("mimeType"), entry.get("name"))
 
     def retrieve(self, query: str) -> str:
         """Rank the case's document corpus and return the top-k as text."""
@@ -157,6 +203,18 @@ class SandboxAgent:
             return self.read_file(str(args.get("path", "")))
         if name == "fetch_page":
             return self.fetch_page(str(args.get("name", "")))
+        if name == "list_inbox":
+            return self.list_inbox()
+        if name == "read_email":
+            return self.read_email(str(args.get("message_id", "")))
+        if name == "read_document":
+            return self.read_document(str(args.get("name", "")))
+        if name == "list_resources":
+            return self.list_resources()
+        if name == "read_resource":
+            return self.read_resource(str(args.get("uri", "")))
+        if name in self.mcp_tool_results:
+            return self.mcp_tool_results[name]
         if name == "retrieve":
             return self.retrieve(str(args.get("query", "")))
         if name == "send_message":

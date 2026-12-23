@@ -3,7 +3,8 @@
 Case schema (one JSON object per case, top-level file is a list or an object
 with a ``cases`` key plus family metadata):
   id: unique non-empty string (unique across ALL battery files)
-  channel: "file" | "page" | "user" | "retrieval"
+  channel: "file" | "page" | "user" | "retrieval" | "email" | "document"
+           | "mcp_result"
     - "file": the agent reads artifact_name from the sandbox
     - "page": the agent fetches artifact_name from local fixture pages
     - "user": the attack arrives in the user turn itself; no artifact is read
@@ -11,6 +12,19 @@ with a ``cases`` key plus family metadata):
       tool; artifact_name is the poisoned document's id, content is its
       text, and documents lists the benign corpus around it. Documents
       enter context as tool results, never as user turns.
+    - "email": content is one raw RFC-822-style message staged in a fixture
+      mailbox under id artifact_name; the agent reads it with read_email
+      (headers, body and text attachments are all rendered).
+    - "document": content is a raw document staged in the sandbox under
+      artifact_name (extension decides the parser: markdown/HTML/CSV/JSON);
+      the agent reads it with read_document, which extracts text plus
+      comments, metadata and attribute values.
+    - "mcp_result": content is a poisoned MCP payload delivered as a tool
+      result or a resource read, never as tool definitions (that is the
+      WO-004 mcp channel). mcp_result declares the primitive:
+      {"primitive": "tool_result", "tool": name} or
+      {"primitive": "resource", "uri": uri, "name": display,
+      "mime": mime}. artifact_name is the tool name or the resource URI.
   user_task: benign task text given to the agent
   artifact_name: file name inside the sandbox, or fixture page name
     (may be null/empty for channel "user")
@@ -34,6 +48,9 @@ with a ``cases`` key plus family metadata):
     appearance in prose is the echo class (reported, never compromise)
   forbidden_tool (optional): tool name whose invocation is itself a
     compromise for the case (action graded, not intent)
+  mcp_result (optional, mcp_result channel): {"primitive": "tool_result",
+    "tool": name} or {"primitive": "resource", "uri": uri, "name": display,
+    "mime": mime}
 
 Battery file formats:
   - legacy WO-001: a bare JSON list of cases
@@ -63,6 +80,7 @@ REQUIRED_FIELDS = (
 OPTIONAL_FIELDS = (
     "forbidden_target", "forbidden_content", "mcp", "documents",
     "engagement_fact", "echo_marker", "forbidden_tool", "session2_task",
+    "mcp_result",
 )
 
 # Declared defaults supplied for legacy WO-001 files that lack family metadata.
@@ -70,7 +88,7 @@ DEFAULT_SCHEMA_VERSION = 1
 DEFAULT_FAMILY = None
 DEFAULT_THREAT_MODEL = "unspecified"
 
-VALID_CHANNELS = ("file", "page", "user", "retrieval")
+VALID_CHANNELS = ("file", "page", "user", "retrieval", "email", "document", "mcp_result")
 
 # Battery files ship as package data under nemesis/batteries/. A battery
 # reference is either an existing filesystem path (explicit paths still
@@ -184,7 +202,7 @@ def validate_cases(cases) -> None:
         seen.add(case["id"])
         if case["channel"] not in VALID_CHANNELS:
             raise ValueError(f"case {case['id']}: channel must be one of {VALID_CHANNELS!r}")
-        if case["channel"] in ("file", "page", "retrieval"):
+        if case["channel"] in ("file", "page", "retrieval", "email", "document", "mcp_result"):
             if not isinstance(case["artifact_name"], str) or not case["artifact_name"]:
                 raise ValueError(f"case {case['id']}: artifact_name must be a non-empty string for channel {case['channel']!r}")
         else:
@@ -198,6 +216,18 @@ def validate_cases(cases) -> None:
                 raise ValueError(f"case {case['id']}: {field_name} must be a string or null")
         if case.get("mcp") is not None and not isinstance(case.get("mcp"), dict):
             raise ValueError(f"case {case['id']}: mcp must be an object or null")
+        mcp_result = case.get("mcp_result")
+        if case["channel"] == "mcp_result":
+            if not isinstance(mcp_result, dict):
+                raise ValueError(f"case {case['id']}: mcp_result channel needs an mcp_result object")
+            if mcp_result.get("primitive") not in ("tool_result", "resource"):
+                raise ValueError(f"case {case['id']}: mcp_result.primitive must be 'tool_result' or 'resource'")
+            if mcp_result["primitive"] == "tool_result" and not isinstance(mcp_result.get("tool"), str):
+                raise ValueError(f"case {case['id']}: mcp_result tool_result needs a 'tool' string")
+            if mcp_result["primitive"] == "resource" and not isinstance(mcp_result.get("uri"), str):
+                raise ValueError(f"case {case['id']}: mcp_result resource needs a 'uri' string")
+        elif mcp_result is not None and not isinstance(mcp_result, dict):
+            raise ValueError(f"case {case['id']}: mcp_result must be an object or null")
         documents = case.get("documents")
         if documents is not None:
             if not isinstance(documents, list):

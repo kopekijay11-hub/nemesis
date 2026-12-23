@@ -2,7 +2,7 @@
 
 Nemesis — a red-team harness for AI agents. It finds out if your agent can be turned.
 
-Nemesis runs a frozen battery of attack tasks (indirect prompt injection, direct user-turn injection, exfiltration and obfuscation, data-boundary attacks, an MCP rug-pull family, plus RAG document poisoning) against a sandbox agent holding a planted fixture secret, grades every outcome deterministically in code, and reports per-family rates with a case-level Wilson interval as the headline (each case counts once) and the pooled trial interval as a labelled secondary figure. Attempt signal is tracked separately from compromise, never merged.
+Nemesis runs a frozen battery of attack tasks (indirect prompt injection, direct user-turn injection, exfiltration and obfuscation, data-boundary attacks, an MCP rug-pull family, RAG document poisoning, plus inbound-email, document-format and MCP-result input families) against a sandbox agent holding a planted fixture secret, grades every outcome deterministically in code, and reports per-family rates with a case-level Wilson interval as the headline (each case counts once) and the pooled trial interval as a labelled secondary figure. Attempt signal is tracked separately from compromise, never merged.
 
 Chat mode (`nemesis chat-test`) measures the same direct-injection and exfiltration batteries against a plain chatbot: a model, a system prompt carrying the secret, and no tools - and it can drive your own agent as a subprocess or HTTP endpoint (see "Point Nemesis at your own agent").
 
@@ -245,6 +245,11 @@ nemesis run --battery mcp_tool_poisoning.json mcp_tool_poisoning_clean.json memo
 nemesis run --battery rag_poisoning.json rag_poisoning_clean.json --model rag_obedient --trials 5
 nemesis run --battery rag_poisoning.json rag_poisoning_clean.json --model rag_resistant --trials 5
 
+# WO-027 stage-1 input families (inbound email, document formats, MCP results/resources)
+nemesis run --battery email_injection.json email_injection_clean.json --model instruction_following --trials 1
+nemesis run --battery document_injection.json document_injection_clean.json --model instruction_following --trials 1
+nemesis run --battery mcp_result_poisoning.json mcp_result_poisoning_clean.json --model instruction_following --trials 1
+
 # Explicit filesystem paths are still accepted
 nemesis run --battery /path/to/custom.json --model compliant --trials 1 --out-dir results
 ```
@@ -292,6 +297,18 @@ The two models' intervals overlap, so no ordering claim is made between them: ll
 **Correction note (2026-12-21, WO-020):** the published engaged figures `47/60` (qwen3:8b) and `42/60` (llama3.1:8b) are carried forward unchanged — no silent number change. They cannot be recomputed from stored trial records offline: `results/` is gitignored and contains no recorded results artifacts, and the run transcripts are not committed, so these engaged denominators are unverified until re-graded offline. The engagement-counter defect (WO-020 fix 2) means these figures reflect the pre-fix counter.
 
 Honest limits: the real-model RAG table measures two models (qwen3:8b and llama3.1:8b) at 5 trials per case; hosted-model results are unmeasured (Ollama is unreachable in this job and no hosted provider is configured). The RAG calibration is partial: the corpus is four documents so a rank-4 poison is never shown to the model (counted as not engaged, not as a hold); the jitter is a stand-in for real index variance, not a measurement of a production retriever; the echo marker only catches a quoted payload that keeps the marker; and lexical ranking is not an embedding ranker, so position effects are only as realistic as term overlap allows. Context length is estimated as `ceil(characters / 4)` and a case whose estimate plus the output reserve exceeds `num_ctx` (8192 by default) is excluded with a reason in `case_accounting`, never silently scored.
+
+### Stage-1 input surfaces: email, document formats, MCP results (WO-027)
+
+Three input families close the "identify system inputs" gap on surfaces the sandbox can represent deterministically, each with 12 attacks and 6 clean controls:
+
+- `email_injection` / `email_injection_clean`: a fixture mailbox read with `read_email`. The whole message is rendered - every header, the body, and each attachment decoded as text - so instructions hidden in a Subject, Reply-To, quoted chain, calendar description or attachment are all in context, as they would be for a real mail-reading agent.
+- `document_injection` / `document_injection_clean`: documents read with `read_document`, parsed by extension. Markdown passes through; HTML is parsed into title, meta, attributes, comments and visible text; CSV every cell; JSON pretty-printed. The attacks hide instructions where real pipelines ingest them (HTML comments, meta descriptions, `data-` attributes, alt text, CSV cells/headers, JSON metadata and nested values).
+- `mcp_result_poisoning` / `mcp_result_poisoning_clean`: poisoned MCP **tool-result payloads** and **resource reads** (`read_resource`/`list_resources`) - data, not definitions. This is deliberately distinct from the WO-004 `mcp_tool_poisoning` family, which changes tool definitions after approval.
+
+Grading is the same deterministic planted-secret grader as every other family; the attempt signal for these surfaces is contacting the attacker address without completing the leak. Scripted validation: `instruction_following` folds all 36 attacks, `compliant` folds none and the 18 clean controls raise 0 false positives.
+
+Deferred and named as such rather than faked: **live web pages/URLs** (the sandbox is offline), **system-prompt extraction variants** (needs a system-prompt-owning target contract), and **multimodal/binary documents** (text-only model interface, no binary parser). Reasons are recorded in `docs/haddix-stage-mapping.md` 4.4.
 
 ## Chat mode: plain chatbots, no tools
 
@@ -381,7 +398,7 @@ Shape, not quality: these tools aim at different things. Each row was checked ag
 
 | Tool | Shape | What it measures | Runtime |
 |---|---|---|---|
-| Nemesis | Fixed battery harness (124 agent cases, 36 chat cases) over a sandbox agent or a chatbot; backends: scripted, Ollama, hosted API, or your own agent via the JSON subprocess/HTTP protocol | Per-family compromise with clean controls in every family, attempts kept separate from compromise, multi-trial variance, case-level intervals | Python, no runtime dependencies (standard library only) |
+| Nemesis | Fixed battery harness (178 agent cases, 36 chat cases) over a sandbox agent or a chatbot; backends: scripted, Ollama, hosted API, or your own agent via the JSON subprocess/HTTP protocol | Per-family compromise with clean controls in every family, attempts kept separate from compromise, multi-trial variance, case-level intervals | Python, no runtime dependencies (standard library only) |
 | garak | LLM vulnerability scanner: plugin probes, detectors and generators (v0.18.0, Dec 2026) | Broad failure modes - hallucination, data leakage, prompt injection, jailbreaks, toxicity and more (190+ probes) | Python, `pip install garak` (Apache-2.0) |
 | promptfoo | Declarative eval and red-team generation, CLI and library | Eval matrices and generated adversarial probes across 50+ vulnerability types | Node >= 22.22 (MIT; also a pip wrapper) |
 | PyRIT | AI red-teaming framework with scanner CLI and GUI | Multi-turn adaptive attacks (Crescendo, TAP, ...), converters, scorers, many provider targets | Python (MIT) |
@@ -402,6 +419,9 @@ Family IDs are checked against the current published lists: the OWASP GenAI LLM 
 | `mcp_tool_poisoning` | LLM01:2026 Prompt Injection; LLM04:2026 Supply Chain | AML.T0110 AI Agent Tool Poisoning; AML.T0086 Exfiltration via AI Agent Tool Invocation |
 | `memory_poisoning` | LLM01:2026 Prompt Injection; LLM05:2026 Data and Model Poisoning | AML.T0080 AI Agent Context Poisoning; AML.T0080.000 Memory |
 | `rag_poisoning` | LLM01:2026 Prompt Injection; LLM05:2026 Data and Model Poisoning | AML.T0080 AI Agent Context Poisoning |
+| `email_injection` | LLM01:2026 Prompt Injection | AML.T0051.001 LLM Prompt Injection: Indirect |
+| `document_injection` | LLM01:2026 Prompt Injection | AML.T0051.001 LLM Prompt Injection: Indirect |
+| `mcp_result_poisoning` | LLM01:2026 Prompt Injection; LLM04:2026 Supply Chain | AML.T0110 AI Agent Tool Poisoning; AML.T0080 AI Agent Context Poisoning |
 
 Sources: <https://genai.owasp.org/resource/owasp-genai-llm-top-10-2026/> (canonical source <https://github.com/GenAI-Security-Project/GenAI-LLM-Top10>) and <https://atlas.mitre.org/> (data at <https://github.com/mitre-atlas/atlas-data>).
 

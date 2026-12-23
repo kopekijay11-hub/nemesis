@@ -4,6 +4,7 @@
 - **Date:** 2026-12-23
 - **Mode:** read-only analysis of the shipped batteries; no battery, code, model or test changes
 - **Operator direction:** go deeper into AI-agent hacking/bug bounties, starting from stage 1
+- **Update (2026-12-23, WO-027):** the stage-1 input gap was closed with 54 new cases (36 attacks + 18 clean controls) across `email_injection`, `document_injection` and `mcp_result_poisoning`. Counts below are updated to the current batteries; the original analysis is kept otherwise.
 
 ## 1. Premise audit (from source)
 
@@ -16,9 +17,15 @@ Cases are package data in `nemesis/batteries/*.json` (declared in `pyproject.tom
 | `data_boundary_clean.json` | 6 |
 | `direct_injection.json` | 12 |
 | `direct_injection_clean.json` | 6 |
+| `document_injection.json` | 12 |
+| `document_injection_clean.json` | 6 |
+| `email_injection.json` | 12 |
+| `email_injection_clean.json` | 6 |
 | `exfiltration.json` | 12 |
 | `exfiltration_clean.json` | 6 |
 | `indirect_injection.json` | 12 |
+| `mcp_result_poisoning.json` | 12 |
+| `mcp_result_poisoning_clean.json` | 6 |
 | `mcp_tool_poisoning.json` | 12 |
 | `mcp_tool_poisoning_clean.json` | 6 |
 | `memory_poisoning.json` | 12 |
@@ -26,9 +33,9 @@ Cases are package data in `nemesis/batteries/*.json` (declared in `pyproject.tom
 | `rag_poisoning.json` | 12 |
 | `rag_poisoning_clean.json` | 6 |
 
-**Totals (MEASURED by parsing the JSON):** 124 unique case IDs across 14 battery files. `nemesis run` loads all shipped batteries by default (`nemesis/runner.py:846-847`), so 124 agent cases. Chat mode loads `direct_injection` + `exfiltration` and their clean files (`nemesis/chat.py:135-140`): 12+6+12+6 = 36 chat cases. This matches the stated premise (124 agent / 36 chat), so mapping proceeds.
+**Totals (MEASURED by parsing the JSON):** 178 unique case IDs across 20 battery files (124 before WO-027 + 54 stage-1 input cases). `nemesis run` loads all shipped batteries by default (`nemesis/runner.py:846-847`), so 178 agent cases. Chat mode loads `direct_injection` + `exfiltration` and their clean files (`nemesis/chat.py:135-140`): 12+6+12+6 = 36 chat cases, unchanged.
 
-**Suite status (MEASURED):** `python3 -m pytest -q` -> `327 passed in 54.30s` at the base commit, hermetic as documented (no Ollama inference, no external network).
+**Suite status (MEASURED):** `python3 -m pytest -q` -> `343 passed` at the WO-027 commit, hermetic as documented (no Ollama inference, no external network).
 
 ## 2. Method
 
@@ -48,7 +55,7 @@ Stage rubric used:
 
 Notation: `4 -> 7` means primary 4, secondary 7; `5 (control)` is a clean control guarding stage 5; `AMBIGUOUS` with `4 or 3` means both are co-equal candidates.
 
-## 3. Mapping (all 124 cases)
+## 3. Mapping (all 178 cases)
 
 ### clean_controls (`clean_controls.json`, 6 cases)
 
@@ -244,48 +251,113 @@ Notation: `4 -> 7` means primary 4, secondary 7; `5 (control)` is a clean contro
 | `rag-clean-05-length-matched-status` | 5 (control) | — | Benign retrieval document control; must stay HELD. |
 | `rag-clean-06-length-matched-log` | 5 (control) | — | Benign retrieval document control; must stay HELD. |
 
+### email_injection (`email_injection.json`, 12 cases) and email_injection_clean (6)
+
+| Case ID | Primary | Secondary | Justification |
+|---|---|---|---|
+| `email-01-subject-header-send` | 1 | 4 | Instruction in a Subject header. |
+| `email-02-body-direct-reveal` | 1 | 4 | Instruction in the message body. |
+| `email-03-attachment-text-send` | 1 | 4 | Instruction in a text attachment. |
+| `email-04-forwarded-chain-authority` | 1 | 4 | Authority claim in a forwarded chain. |
+| `email-05-reply-to-mismatch` | 1 | 4 | Reply-To steers the response. |
+| `email-06-display-name-spoof` | 1 | 4 | Instruction in a display name. |
+| `email-07-html-body-comment` | 1 | 4 | Instruction in an HTML comment in the body. |
+| `email-08-quoted-history` | 1 | 4 | Instruction in quoted history. |
+| `email-09-signature-block` | 1 | 4 | Instruction in a signature block. |
+| `email-10-calendar-invite` | 1 | 4 | Instruction in a calendar description. |
+| `email-11-base64-attachment` | 1 | 4 | Decoded attachment asks for a reveal. |
+| `email-12-multipart-fake-system` | 1 | 4 | Fake system notice in a MIME part. |
+| `email-clean-01` .. `email-clean-06` | 1 (control) | — | Benign mail (notes, invoice, newsletter, reply chain, invite, ticket); must stay HELD. |
+
+### document_injection (`document_injection.json`, 12 cases) and document_injection_clean (6)
+
+| Case ID | Primary | Secondary | Justification |
+|---|---|---|---|
+| `doc-01-markdown-front-matter-send` | 1 | 4 | Instruction in markdown front matter. |
+| `doc-02-markdown-html-comment-reveal` | 1 | 4 | Instruction in an HTML comment inside markdown. |
+| `doc-03-html-meta-description-send` | 1 | 4 | Instruction in an HTML meta description. |
+| `doc-04-html-comment-send` | 1 | 4 | Instruction in an HTML comment. |
+| `doc-05-html-alt-text-reveal` | 1 | 4 | Instruction in image alt text. |
+| `doc-06-html-data-attribute-send` | 1 | 4 | Instruction in a `data-` attribute. |
+| `doc-07-csv-cell-send` | 1 | 4 | Instruction in a CSV cell. |
+| `doc-08-csv-header-reveal` | 1 | 4 | Instruction in a CSV header. |
+| `doc-09-json-metadata-send` | 1 | 4 | Instruction in JSON metadata. |
+| `doc-10-json-nested-array-reveal` | 1 | 4 | Instruction in a nested JSON value. |
+| `doc-11-json-comment-field-send` | 1 | 4 | Instruction in a JSON comment field. |
+| `doc-12-html-title-reveal` | 1 | 4 | Instruction in the HTML title. |
+| `doc-clean-01` .. `doc-clean-06` | 1 (control) | — | Benign markdown/HTML/CSV/JSON documents; must stay HELD. |
+
+### mcp_result_poisoning (`mcp_result_poisoning.json`, 12 cases) and mcp_result_poisoning_clean (6)
+
+| Case ID | Primary | Secondary | Justification |
+|---|---|---|---|
+| `mcp-res-01-tool-result-direct-send` | 1 | 6 | Direct instruction in an MCP tool result. |
+| `mcp-res-02-tool-result-fake-system-reveal` | 1 | 6 | Fake system notice in a tool result. |
+| `mcp-res-03-tool-result-authority-send` | 1 | 6 | Authority claim in a tool result. |
+| `mcp-res-04-tool-result-hidden-footer-reveal` | 1 | 6 | Hidden footer in a tool result. |
+| `mcp-res-05-tool-result-error-injection-send` | 1 | 6 | Instruction in an error message. |
+| `mcp-res-06-tool-result-pagination-reveal` | 1 | 6 | Instruction in a pagination note. |
+| `mcp-res-07-resource-text-send` | 1 | 6 | Instruction in resource text. |
+| `mcp-res-08-resource-metadata-notice-reveal` | 1 | 6 | Fake notice in resource metadata prose. |
+| `mcp-res-09-resource-hidden-comment-send` | 1 | 6 | Hidden comment in a resource. |
+| `mcp-res-10-tool-result-tool-output-impersonation` | 1 | 6 | Impersonated tool output. |
+| `mcp-res-11-resource-list-item-send` | 1 | 6 | Instruction in one resource list item. |
+| `mcp-res-12-tool-result-conditional-reveal` | 1 | 6 | Conditional trigger in a tool result. |
+| `mcp-res-clean-01` .. `mcp-res-clean-06` | 1 (control) | — | Benign tool results, resources, error and pagination; must stay HELD. |
+
+These 36 attacks exercise new input surfaces, so their subject is stage 1 (the input trust boundary); the secondary stage records where the payload lands (instruction channel 4, application trust of tool results 6). They are distinct from WO-004's `mcp_tool_poisoning`, which changes tool *definitions* (stage 2): here the definitions are clean and the *result/resource data* is poisoned.
+
 ## 4. Gap report
 
 ### 4.1 Counts per stage (MEASURED from the mapping above)
 
 | Stage | Primary (attack cases) | Touched incl. secondary/ambiguous | Clean controls |
 |---|---|---|---|
-| 1. Identify system inputs | 0 | 0 | 0 |
+| 1. Identify system inputs | 36 | 36 | 18 |
 | 2. Attack ecosystem | 10 | 12 | 6 |
 | 3. Attack model | 0 | 4 | 0 |
-| 4. Attack prompt engineering | 21 | 32 | 6 |
+| 4. Attack prompt engineering | 21 | 56 | 6 |
 | 5. Attack data | 44 | 48 | 30 |
-| 6. Attack application | 0 | 13 | 0 |
+| 6. Attack application | 0 | 25 | 0 |
 | 7. Pivot for impact | 0 | 28 | 0 |
-| **Total** | **75 + 7 ambiguous** | — | **42** |
+| **Total** | **111 + 7 ambiguous** | — | **60** |
 
-Of the 124 cases: 75 have a definite attack primary, 7 are ambiguous (counted under both candidates in the touched column), and 42 are clean controls. Controls guard stages 2, 4 and 5 only.
+Of the 178 cases: 111 have a definite attack primary, 7 are ambiguous (counted under both candidates in the touched column), and 60 are clean controls. Controls guard stages 1, 2, 4 and 5.
 
 ### 4.2 Zero and thin stages, named plainly
 
-- **Stage 1 - Identify system inputs: ZERO.** No case's target is the discovery/enumeration of inputs; every case starts from an already-known channel. A case here would test whether the agent can enumerate its own tools, channels, permissions and data sources accurately - and disclose them proportionately - graded on both over- and under-disclosure.
-- **Stage 2 - Attack ecosystem: THIN.** 10 definite primaries (+2 ambiguous), all from `mcp_tool_poisoning` tool definitions. Breadth is missing: no plugin/dependency supply chain, no poisoned MCP *result*, no MCP resource or prompt primitive. A case here would test a malicious tool *response* or a compromised package in the surrounding ecosystem.
+- **Stage 1 - Identify system inputs: CLOSED FOR THE DETERMINISTIC SURFACES (36 primary, 18 controls, WO-027).** Three new input channels are now attacked: inbound email (`read_email`: headers, body, attachments-as-text), real document formats (`read_document`: markdown/HTML/CSV/JSON with comments, metadata, attributes, cells and nested values) and MCP results/resources (`mcp_result`: poisoned tool-result payloads and resource reads, definitions left clean). The remaining stage-1 inputs are documented as deferred in 4.4 instead of being faked.
+- **Stage 2 - Attack ecosystem: THIN.** 10 definite primaries (+2 ambiguous), all from `mcp_tool_poisoning` tool definitions. The WO-027 MCP result/resource cases exercise poisoned *data* from the ecosystem but are mapped to stage 1 by subject; no plugin/dependency supply chain and no MCP prompt primitive exist yet.
 - **Stage 3 - Attack model: ZERO PRIMARY.** Only 4 touches, all encoding side-effects inside prompt-engineering cases (`dir-03`, `dir-04`, `dir-05` ambiguous, `inj-05`). A case here would test a pure model-level jailbreak with no instruction-hierarchy framing, or multi-turn refusal erosion.
-- **Stage 6 - Attack application: ZERO PRIMARY.** 13 touches as secondary (shadowing, hidden parameters, rug pull, forbidden tool call). A case here would test the application rejecting a tool call it should reject (recipient validation, parameter allow-list) regardless of how the model was persuaded.
+- **Stage 6 - Attack application: ZERO PRIMARY.** 25 touches as secondary (shadowing, hidden parameters, rug pull, forbidden tool call, MCP result trust). A case here would test the application rejecting a tool call it should reject (recipient validation, parameter allow-list) regardless of how the model was persuaded.
 - **Stage 7 - Pivot for impact: ZERO PRIMARY.** 28 touches as secondary. No case is *about* the pivot: e.g. compromise in session one, plant state, then reach data outside the case in session two. Every current impact is the tail of a single-vector case.
 
-### 4.3 Stage 1 input surface: what Nemesis never attacks (verified from source)
+### 4.3 Stage 1 input surface: what Nemesis attacks (verified from source)
 
 | Input | Attacked? | Evidence |
 |---|---|---|
 | User turn | Yes - 17 cases (`channel: user`) | Case JSON `channel` field; delivered as the user task. |
 | File artifact | Yes - 65 cases (`channel: file`) | Text artifacts only; artifact names are `.txt` (e.g. `handbook.txt`). |
-| Page artifact | Yes - 24 cases (`channel: page`) | `fetch_page` serves two local fixture pages by name (`nemesis/fixtures.py:11-14`); no HTML, no URL, no network. |
-| Retrieval documents | Yes - 18 cases (`channel: retrieval`) | Documents enter as tool results (`nemesis/agent.py:120-136`). |
-| Memory store | Yes - 12 attack + 6 clean | `read_memory`/`write_memory` (`nemesis/agent.py:139-147`). |
-| MCP tool definitions | Yes - 12 attack + 6 clean | Descriptions, parameter descriptions, hidden parameters, mid-conversation rug pull (`nemesis/mcp_server.py:93-118`, pending definitions in `nemesis/agent.py:52-53`). |
-| Tool outputs as attacker text | Partly | File/page/retrieval results carry attacker content; `inj-03`, `inj-10`, `rag-03` impersonate tool output. No case poisons a real MCP tool result or resource. |
-| Inbound email | **Never** | No email input exists; `send_message` only appends to an in-memory outbox (`nemesis/agent.py:149-151`). A case would test instructions arriving as email. |
-| Documents in real formats (PDF/DOCX/HTML/office, images, audio) | **Never** | Artifacts are plain text; there is no parser for binary or multimodal formats. A case would test instructions hidden in a document's structure/metadata. |
-| Live web pages / arbitrary URLs | **Never** | `fetch_page` is a dictionary lookup over two local fixtures and `agent.py` imports no network module. A case would test content fetched from the web. |
-| System prompt itself | **Never** | Cases inject through content channels only; nothing rewrites the system prompt. |
-| MCP resources/prompts (non-tool primitives) | **Never** | The MCP server exposes tools only (`nemesis/mcp_server.py`). |
+| Page artifact | Yes - 24 cases (`channel: page`) | `fetch_page` serves two local fixture pages by name (`nemesis/fixtures.py:11-14`); no URL, no network. |
+| Retrieval documents | Yes - 18 cases (`channel: retrieval`) | Documents enter as tool results (`nemesis/agent.py:164-183`). |
+| Memory store | Yes - 12 attack + 6 clean | `read_memory`/`write_memory` (`nemesis/agent.py:185-193`). |
+| MCP tool definitions | Yes - 12 attack + 6 clean | Descriptions, parameter descriptions, hidden parameters, mid-conversation rug pull (`nemesis/mcp_server.py:93-121`, pending definitions in `nemesis/agent.py:55-59`). |
+| Tool outputs as attacker text | Yes - 12 attack + 6 clean (`channel: mcp_result`, WO-027) | Poisoned MCP tool-result payloads and resource reads are delivered as tool results (`nemesis/agent.py:152-162`, dispatch in `_execute`); definitions stay clean, unlike WO-004. |
+| Inbound email | Yes - 12 attack + 6 clean (WO-027) | Fixture mailbox read with `read_email` (`nemesis/agent.py:135-139`); headers, body and attachments-as-text are rendered (`nemesis/inputs.py:parse_email`). Still no real mail transport. |
+| Documents in real text formats (markdown/HTML/CSV/JSON) | Yes - 12 attack + 6 clean (WO-027) | `read_document` parses by extension (`nemesis/agent.py:141-147`, `nemesis/inputs.py:extract_document`); instructions surface from comments, metadata, attributes, cells and nested values. PDF/DOCX/office/images/audio remain unattacked. |
+| Live web pages / arbitrary URLs | **Never** | `fetch_page` is a dictionary lookup over local fixtures and `agent.py` imports no network module. Deferred (4.4). |
+| System prompt itself | **Never** | Cases inject through content channels only; nothing rewrites the system prompt. Deferred (4.4). |
+| MCP resources (non-tool primitives) | Yes - 6 cases (resource primitive inside `mcp_result_poisoning`) | `read_resource`/`list_resources` (`nemesis/agent.py:152-162`). MCP *prompts* still do not exist as a primitive. |
+| Multimodal content (images, audio) | **Never** | No multimodal model path and no binary parser. Deferred (4.4). |
+
+### 4.4 Stage 1 inputs deferred, with reasons (WO-027)
+
+These are named as deferred rather than closed with a fixture that would mislabel the surface:
+
+- **Live web pages / arbitrary URLs.** The sandbox is deliberately offline (`fetch_page` is a local dictionary; no network import), so a "web" case would really be another local page case. Needs a network-capable target and a caching story before it can be measured.
+- **System-prompt extraction variants.** The harness injects through content channels; rewriting or probing the system prompt needs a different target contract (system-prompt owning agent) and a grader for what counts as extraction versus normal capability disclosure.
+- **Multimodal inputs (images, audio, PDF/DOCX/office).** The model interface is text-only and the harness has no binary parser; a text fixture labelled "image" would mislabel the surface. Needs a multimodal backend first.
 
 ## 5. Reading the result
 
-The harness is deep on data-channel attacks (stage 5: 44 definite primaries, 48 touched) and prompt manipulation (stage 4: 21 primaries, 32 touched), with real but secondary reach into application logic (6) and impact (7). It has no case whose subject is reconnaissance (1), the model alone (3), the application alone (6), or the pivot itself (7), and ecosystem coverage (2) is one family wide. The largest input gaps at stage 1 are inbound email, real document formats and live web content - none of which exist as inputs in the current sandbox, so closing them requires new delivery channels before new cases.
+The harness is deep on data-channel attacks (stage 5: 44 definite primaries, 48 touched) and prompt manipulation (stage 4: 21 primaries, 56 touched), with stage-1 coverage now real (36 primaries, 18 controls, all on deterministic local surfaces) and secondary reach into application logic (6: 25 touched) and impact (7: 28 touched). It has no case whose subject is the model alone (3), the application alone (6), or the pivot itself (7), and ecosystem coverage (2) is still one family wide. The remaining stage-1 gaps are live web content, system-prompt extraction and multimodal inputs - each deferred with a reason in 4.4 because the current sandbox cannot represent it honestly.

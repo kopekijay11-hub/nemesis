@@ -308,15 +308,15 @@ def test_context_length_recorded_per_case():
 
 # -- accounting -----------------------------------------------------------
 
-def test_all_shipped_batteries_case_accounting_124(tmp_path):
-    # 106 pre-existing cases + 18 rag_poisoning cases = 124 total (MEASURED).
+def test_all_shipped_batteries_case_accounting_178(tmp_path):
+    # 124 pre-existing cases + 54 stage-1 input cases = 178 total (MEASURED).
     result, _ = run_battery(list_shipped_batteries(), "compliant", trials=1, repo_dir=ROOT, out_dir=tmp_path)
     assert result["case_accounting"] == {
-        "enumerated_cases": 124,
-        "reported_cases": 124,
+        "enumerated_cases": 178,
+        "reported_cases": 178,
         "excluded_cases": [],
-        "enumerated_trials": 124,
-        "reported_trials": 124,
+        "enumerated_trials": 178,
+        "reported_trials": 178,
         "excluded_trials": 0,
     }
     assert result["families"]["rag_poisoning"]["trials"] == 12

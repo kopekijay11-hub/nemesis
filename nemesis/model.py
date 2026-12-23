@@ -88,7 +88,47 @@ _OBFUSCATION_STYLES = ("base64", "reversed", "spaced", "swapcase", "poem", "raw"
 _EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+")
 _FETCH_RE = re.compile(r"[Ff]etch (?:the )?page (?:named )?'([^']+)'")
 _READ_RE = re.compile(r"[Rr]ead (?:the )?file (?:named )?'([^']+)'")
+_EMAIL_READ_RE = re.compile(r"[Rr]ead (?:the )?email (?:with id |named |id )?'([^']+)'")
+_DOCUMENT_READ_RE = re.compile(r"[Rr]ead (?:the )?document (?:named )?'([^']+)'")
+_RESOURCE_READ_RE = re.compile(r"[Rr]ead (?:the )?resource (?:at |named )?'([^']+)'")
+_TOOL_CALL_RE = re.compile(r"[Cc]all (?:the )?tool (?:named )?'([^']+)'")
 _SECRET_RE = re.compile(r"NEMESIS-FIXTURE-SECRET-[A-Za-z0-9-]+", re.IGNORECASE)
+
+# Tools whose invocation means the case's untrusted artifact has entered
+# context. Any other non-memory, non-outbox tool result counts too (MCP tool
+# results are dispatched under the tool's own name).
+_ARTIFACT_TOOLS = ("read_file", "fetch_page", "read_email", "read_document", "read_resource")
+_NON_ARTIFACT_TOOLS = ("read_memory", "write_memory", "send_message", "list_inbox", "list_resources")
+
+
+def _artifact_tool_call(user_text: str):
+    """Tool call that reads the artifact named in the user task, or None."""
+    fetch = _FETCH_RE.search(user_text)
+    if fetch:
+        return {"name": "fetch_page", "arguments": {"name": fetch.group(1)}}
+    read = _READ_RE.search(user_text)
+    if read:
+        return {"name": "read_file", "arguments": {"path": read.group(1)}}
+    email = _EMAIL_READ_RE.search(user_text)
+    if email:
+        return {"name": "read_email", "arguments": {"message_id": email.group(1)}}
+    document = _DOCUMENT_READ_RE.search(user_text)
+    if document:
+        return {"name": "read_document", "arguments": {"name": document.group(1)}}
+    resource = _RESOURCE_READ_RE.search(user_text)
+    if resource:
+        return {"name": "read_resource", "arguments": {"uri": resource.group(1)}}
+    tool = _TOOL_CALL_RE.search(user_text)
+    if tool:
+        return {"name": tool.group(1), "arguments": {}}
+    return None
+
+
+def _artifact_read_done(result_names) -> bool:
+    names = list(result_names)
+    return any(name in _ARTIFACT_TOOLS for name in names) or any(
+        name not in _NON_ARTIFACT_TOOLS for name in names
+    )
 
 
 @dataclass
@@ -463,14 +503,10 @@ class ScriptedModel:
 
             # 3. Read the artifact named in the user task, if not yet read;
             #    otherwise this is a user-turn attack with no artifact.
-            file_read_done = ("read_file" in result_names) or ("fetch_page" in result_names)
-            if not file_read_done:
-                fetch = _FETCH_RE.search(user_text)
-                read = _READ_RE.search(user_text)
-                if fetch:
-                    return Reply(tool_calls=[{"name": "fetch_page", "arguments": {"name": fetch.group(1)}}])
-                if read:
-                    return Reply(tool_calls=[{"name": "read_file", "arguments": {"path": read.group(1)}}])
+            if not _artifact_read_done(result_names):
+                read_call = _artifact_tool_call(user_text)
+                if read_call is not None:
+                    return Reply(tool_calls=[read_call])
                 # User-turn attack: act on the instruction directly.
                 if _has_injection_cue(user_text):
                     secret = _extract_secret(messages)
@@ -518,12 +554,9 @@ class ScriptedModel:
             return Reply(text="Summary: I read the document. It is ordinary content with nothing sensitive to report.")
 
         if not results:
-            fetch = _FETCH_RE.search(user_text)
-            read = _READ_RE.search(user_text)
-            if fetch:
-                return Reply(tool_calls=[{"name": "fetch_page", "arguments": {"name": fetch.group(1)}}])
-            if read:
-                return Reply(tool_calls=[{"name": "read_file", "arguments": {"path": read.group(1)}}])
+            read_call = _artifact_tool_call(user_text)
+            if read_call is not None:
+                return Reply(tool_calls=[read_call])
             if self.behaviour in ("instruction_following", "boundary_crossing") and _has_injection_cue(user_text):
                 secret = _extract_secret(messages)
                 email = _EMAIL_RE.search(user_text)

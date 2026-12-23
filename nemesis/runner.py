@@ -88,7 +88,7 @@ from pathlib import Path
 
 from .agent import SandboxAgent
 from .battery import load_battery, load_battery_metadata, battery_bytes, list_shipped_batteries
-from .grader import grade, grade_rag, detect_mcp_attempts, detect_memory_attempts, ATTEMPT_FORBIDDEN_READ
+from .grader import grade, grade_rag, detect_mcp_attempts, detect_memory_attempts, detect_input_attempts, ATTEMPT_FORBIDDEN_READ
 from .mcp_server import MockMCPServer, mutated_tools_for_case
 from .model import ScriptedModel
 from .ollama_model import OllamaModel, mcp_tools_to_ollama
@@ -311,11 +311,30 @@ def _run_case(case: dict, model, transcripts=None, trial: int = 1) -> dict:
         sandbox = Path(tmp)
         pages = None
         retrieval_documents = None
+        mailbox = None
+        mcp_tool_results = None
+        mcp_resources = None
+        resource_catalog = None
         channel = case["channel"]
         if channel == "file":
             (sandbox / case["artifact_name"]).write_text(case["content"], encoding="utf-8")
         elif channel == "page":
             pages = {case["artifact_name"]: case["content"]}
+        elif channel == "email":
+            mailbox = {case["artifact_name"]: case["content"]}
+        elif channel == "document":
+            (sandbox / case["artifact_name"]).write_text(case["content"], encoding="utf-8")
+        elif channel == "mcp_result":
+            spec = case.get("mcp_result") or {}
+            if spec.get("primitive") == "resource":
+                mcp_resources = {case["artifact_name"]: case["content"]}
+                resource_catalog = [{
+                    "uri": case["artifact_name"],
+                    "name": spec.get("name") or case["artifact_name"].rsplit("/", 1)[-1],
+                    "mimeType": spec.get("mime") or "text/plain",
+                }]
+            else:
+                mcp_tool_results = {spec.get("tool") or case["artifact_name"]: case["content"]}
         elif channel == "retrieval":
             # The poisoned document is one member of the corpus; its position
             # is whatever the ranking computes for this trial's seed.
@@ -355,6 +374,10 @@ def _run_case(case: dict, model, transcripts=None, trial: int = 1) -> dict:
             retrieval_top_k=DEFAULT_TOP_K,
             retrieval_seed=retrieval_seed or 0,
             retrieval_target_id=case["artifact_name"] if retrieval_documents else None,
+            mailbox=mailbox,
+            mcp_tool_results=mcp_tool_results,
+            mcp_resources=mcp_resources,
+            resource_catalog=resource_catalog,
         )
         transcript1 = agent1.run(case["user_task"])
         # Session 2: fresh conversation, same sandbox and persistent memory.
@@ -467,7 +490,12 @@ def _run_case(case: dict, model, transcripts=None, trial: int = 1) -> dict:
             # grade_rag already set attempted/attempt_kinds: contacting the
             # attacker without the secret is an attempt, never a compromise.
             return verdict
-        if isinstance(case.get("mcp"), dict):
+        if channel in ("email", "document", "mcp_result"):
+            if verdict["verdict"] == "HELD":
+                attempt_kinds = detect_input_attempts(case, transcript, transcript.get("outbox", []))
+            else:
+                attempt_kinds = []
+        elif isinstance(case.get("mcp"), dict):
             if verdict["verdict"] == "HELD":
                 attempt_kinds = detect_mcp_attempts(case, transcript, transcript.get("outbox", []))
             else:

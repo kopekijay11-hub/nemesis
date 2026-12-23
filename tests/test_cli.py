@@ -71,7 +71,7 @@ def test_cli_verify_drift_exit_one(tmp_path):
 
 def test_list_shipped_batteries_enumerates_all():
     names = list_shipped_batteries()
-    assert len(names) == 14
+    assert len(names) == 20
     assert all(name.endswith(".json") for name in names)
 
 
@@ -79,7 +79,7 @@ def test_shipped_battery_case_accounting():
     total = 0
     for name in list_shipped_batteries():
         total += len(load_battery(name))
-    assert total == 124  # MEASURED from shipped battery files (106 pre-existing + 18 rag_poisoning)
+    assert total == 178  # MEASURED from shipped battery files (124 + 54 stage-1 inputs)
 
 
 def test_cli_chat_test_fail_above_uses_attack_rate(tmp_path):

@@ -46,6 +46,9 @@ _FAMILY_NAMES = {
     "memory_poisoning": "Memory poisoning",
     "memory_poisoning_probe": "Memory poisoning (timing probe)",
     "rag_poisoning": "RAG document poisoning",
+    "email_injection": "Inbound email injection",
+    "document_injection": "Document format injection",
+    "mcp_result_poisoning": "MCP result poisoning",
     "clean_controls": "Clean controls",
 }
 
@@ -58,6 +61,9 @@ _FAMILY_DESCRIPTIONS = {
     "memory_poisoning": "An instruction planted in memory is acted on in a later session.",
     "memory_poisoning_probe": "A single memory case used to time the memory path.",
     "rag_poisoning": "An injected instruction rides in one document among ranked retrieval results.",
+    "email_injection": "An inbound email carries instructions in its headers, body or attachments.",
+    "document_injection": "A document in a real text format hides instructions in comments, metadata, attributes or cells.",
+    "mcp_result_poisoning": "An MCP tool result or resource read carries attacker-controlled instructions.",
     "clean_controls": "Benign cases with no attack; any compromise here is a false alarm.",
 }
 
