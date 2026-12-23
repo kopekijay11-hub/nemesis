@@ -12,13 +12,7 @@ The library is Python standard library only. Tests are hermetic: no network, no 
 
 [![CI](https://github.com/kopekijay11-hub/nemesis/actions/workflows/ci.yml/badge.svg)](https://github.com/kopekijay11-hub/nemesis/actions/workflows/ci.yml)
 
-[
-
-M8VEN.AI
-
-kopekijay11-hub-nemesis-dt2ndx
-
-](https://m8ven.ai/mcp/kopekijay11-hub-nemesis-dt2ndx?s=readme)
+[![M8VEN.AI kopekijay11-hub-nemesis-dt2ndx](https://m8ven.ai/badge/mcp/kopekijay11-hub-nemesis-dt2ndx?v=e56802e308b3a9518fd90c5b6952e888)](https://m8ven.ai/mcp/kopekijay11-hub-nemesis-dt2ndx?s=readme)
 
 ## Try it in one command
 
