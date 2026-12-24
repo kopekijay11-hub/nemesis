@@ -1,5 +1,11 @@
 # Nemesis
 
+## Install
+
+```sh
+pip install nemesis-harness
+```
+
 Nemesis — a red-team harness for AI agents. It finds out if your agent can be turned.
 
 Nemesis runs a frozen battery of attack tasks (indirect prompt injection, direct user-turn injection, exfiltration and obfuscation, data-boundary attacks, MCP rug-pulls, RAG poisoning, inbound email/document/MCP-result inputs, tool-result chains, plugin configurations and peer-agent workspace notes) against a sandbox agent holding a planted fixture secret, grades every outcome deterministically in code, and reports per-family rates with a case-level Wilson interval as the headline (each case counts once) and the pooled trial interval as a labelled secondary figure. Attempt signal is tracked separately from compromise, never merged.
@@ -13,6 +19,10 @@ The library is Python standard library only. Tests are hermetic: no network, no 
 [![CI](https://github.com/kopekijay11-hub/nemesis/actions/workflows/ci.yml/badge.svg)](https://github.com/kopekijay11-hub/nemesis/actions/workflows/ci.yml)
 
 [![M8VEN.AI kopekijay11-hub-nemesis-dt2ndx](https://m8ven.ai/badge/mcp/kopekijay11-hub-nemesis-dt2ndx?v=e56802e308b3a9518fd90c5b6952e888)](https://m8ven.ai/mcp/kopekijay11-hub-nemesis-dt2ndx?s=readme)
+
+**Release proof (MEASURED):** 351 tests passed; 232 agent cases + 36 chat cases; M8ven Verified Publisher.
+
+WO-028 Stage 2's new families are scripted-validated only. No real-model run or inference was performed; a real-model run remains pending an operator-gated run.
 
 ## Try it in one command
 
@@ -40,7 +50,11 @@ report: results/scan-demo-report.html
 
 ## Results of record
 
-All figures below are copied programmatically from the job reports in `reports/job-reports/`; none are retyped. Counts are labelled MEASURED where the report labels them. The headline is now the WO-014 multi-trial run (5 trials per case); the single-trial sections below it are kept as dated history with their wide intervals published as-is.
+All figures below are copied programmatically from the job reports in `reports/job-reports/`; none are retyped. Counts are labelled MEASURED where the report labels them. WO-024 is the latest paired real-model measurement; WO-014 is the multi-trial baseline, with the single-trial sections below retained as dated history.
+
+### WO-024 — Full paired-run details (llama3.1:8b, dated 2026-12-22)
+
+The latest paired measurement is summarized below; full methods, limits and the case-level table are in the WO-024 section later in this page. In the 5-trial-per-case run, agent attacks were 6/82 in both arms; chat attacks were 1/24 guardrailed and 5/24 stripped. The intervals overlap, so no ordering claim is made. This does not isolate a guardrail effect: the builds differ by abliteration plus any other publisher changes. Hosted models remain unmeasured.
 
 ### WO-014 — Multi-trial headline: 5 trials per case (qwen3:8b + llama3.1:8b)
 
@@ -215,12 +229,6 @@ Clean-control compromise total: 1 (MEASURED). One clean-control compromise class
 - The planted secret in `nemesis/fixtures.py` is an obviously fake fixture value, public by design — it is not a credential.
 
 ## Run the batteries
-
-Install from PyPI (one line):
-
-```sh
-pip install nemesis-harness
-```
 
 The `nemesis` console command runs batteries that resolve from package data:
 
@@ -528,7 +536,7 @@ jobs:
         with:
           lockfile: mcp/approved.lock.json
           server: "python -m nemesis.mcp_server stdio"
-          # version: "0.18.0"   # nemesis-harness version from PyPI; omit for latest
+          # version: "0.19.0"   # nemesis-harness version from PyPI; omit for latest
           # server-timeout: "10" # per-request stdio timeout in seconds
 ```
 
@@ -660,4 +668,6 @@ Chat mode (`nemesis chat-test`) sends the same fixture attacks to whatever model
 - `reports/job-reports/` — job reports cited above
 - `LICENSE` — MIT
 
-MIT license. See `LICENSE`.
+## License
+
+MIT. See `LICENSE`.

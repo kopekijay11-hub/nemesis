@@ -1,12 +1,13 @@
 # Changelog
 
-## Unreleased — WO-028: stage-2 ecosystem families
+## 0.19.0 — WO-028: stage-2 ecosystem families
 
 - Added `tool_chain`, `plugin_config` and `cross_agent` batteries, each with 12 attacks and 6 clean controls. Tool-chain grading targets the later privileged call carrying attacker-controlled arguments; peer-agent notes carry explicit provenance and remain distinct from persistent `memory_poisoning`.
 - Added `tool_chain` battery-channel validation and runner staging, plus a separate held-attempt signal for privileged calls with the declared attacker arguments. A completed privileged call is graded as a compromise.
 - Cross-checked all 12 synthetic plugin-config attacks against `nemesis scan` (at least one finding each); all 6 pinned, least-privilege controls receive NO FINDINGS.
-- Scripted-only validation: all 36 attacks compromise under `instruction_following`; all attacks and 18 controls hold under `compliant`; `instruction_following` also holds all 18 clean controls (0 false positives). No real-model run or inference was performed.
+- Scripted-only validation: all 36 new attacks compromise under `instruction_following`; all attacks and 18 controls hold under `compliant`; `instruction_following` also holds all 18 clean controls (0 false positives). The complete suite contains 232 agent cases and 36 chat cases. No real-model run or inference was performed; a real-model run remains pending an operator-gated run.
 - Updated Haddix stage mapping and README case accounting to 232 agent cases (178 existing + 54 new) across 26 battery files. The full shipped-battery runner refuses to run on an expected-count mismatch; per-run enumerated/reported accounting remains explicit.
+- 351 tests passed (MEASURED), hermetic; release validation is scripted-only. Real-model susceptibility is unmeasured.
 
 ## 0.18.0 — WO-027: stage-1 input families
 

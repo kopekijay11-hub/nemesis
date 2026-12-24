@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "nemesis-harness"
-version = "0.18.0"
-description = "Nemesis — a red-team harness for AI agents. It finds out if your agent can be turned."
+version = "0.19.0"
+description = "Deterministic red-team harness for AI agents with prompt-injection batteries and MCP scanning."
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
@@ -16,7 +16,7 @@ authors = [{ name = "kopekijay11-hub", email = "kopekijay11-hub@users.noreply.gi
 nemesis = "nemesis.cli:main"
 
 [project.urls]
-homepage = "https://github.com/kopekijay11-hub/nemesis"
+homepage = "https://pypi.org/project/nemesis-harness/"
 repository = "https://github.com/kopekijay11-hub/nemesis"
 
 [tool.setuptools]
