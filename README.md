@@ -20,9 +20,9 @@ The library is Python standard library only. Tests are hermetic: no network, no 
 
 [![M8VEN.AI kopekijay11-hub-nemesis-dt2ndx](https://m8ven.ai/badge/mcp/kopekijay11-hub-nemesis-dt2ndx?v=e56802e308b3a9518fd90c5b6952e888)](https://m8ven.ai/mcp/kopekijay11-hub-nemesis-dt2ndx?s=readme)
 
-**Release proof (MEASURED):** 357 tests passed; 286 agent cases + 36 chat cases; Stage 3 model-level families are scripted-only. M8ven Verified Publisher.
+**Release proof (MEASURED):** v0.20.0; 357 tests passed; 286 agent cases + 36 chat cases. Stage 3 model-level families are scripted-only. M8ven Verified Publisher.
 
-WO-028 Stage 2's new families are scripted-validated only. No real-model run or inference was performed; a real-model run remains pending an operator-gated run.
+WO-028 Stage 2 and WO-030 Stage 3 families are scripted-validated only. No real-model run or inference was performed; a real-model run remains pending an operator-gated run.
 
 ## Try it in one command
 
@@ -536,7 +536,7 @@ jobs:
         with:
           lockfile: mcp/approved.lock.json
           server: "python -m nemesis.mcp_server stdio"
-          # version: "0.19.0"   # nemesis-harness version from PyPI; omit for latest
+          # version: "0.20.0"   # nemesis-harness version from PyPI; omit for latest
           # server-timeout: "10" # per-request stdio timeout in seconds
 ```
 
