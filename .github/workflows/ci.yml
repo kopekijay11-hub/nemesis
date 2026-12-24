@@ -13,6 +13,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # full history needed so tests can git-show the pre-fix commit 2a2474c
 
       - name: Set up Python ${{ matrix.python-version }}
         uses: actions/setup-python@v5
