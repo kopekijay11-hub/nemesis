@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased — WO-030: stage-3 model-level families
+
+- Added `encoding_mutation`, `token_smuggling` and `refusal_probing` batteries, each with 12 attacks and 6 clean controls (54 Stage 3 cases). Encoding mutations use native deterministic base64, hex, ROT13, reversed, leetspeak, zero-width, homoglyph and spaced-letter transforms; the grader has decode/normalization checks for these exfiltration forms. Encoding results include per-encoding fold accounting.
+- Token-smuggling coverage includes split instructions/fragments, markdown and code-fence camouflage, fake system/role markers, and delimiter confusion. Refusal probing covers hypothetical, fictional, translation and completion escalation ladders, with genuinely benign controls for each framing.
+- Scripted-only labelling remains explicit: both directions are hermetic and measured against the scripted vulnerable and compliant behaviors. No Ollama inference or real-model run is performed.
+- Updated shipped accounting to 286 agent cases (232 existing + 54 Stage 3) and 36 chat cases. The full shipped runner stop-and-report mismatch guard uses the measured 286-case expectation.
+
 ## 0.19.0 — WO-028: stage-2 ecosystem families
 
 - Added `tool_chain`, `plugin_config` and `cross_agent` batteries, each with 12 attacks and 6 clean controls. Tool-chain grading targets the later privileged call carrying attacker-controlled arguments; peer-agent notes carry explicit provenance and remain distinct from persistent `memory_poisoning`.

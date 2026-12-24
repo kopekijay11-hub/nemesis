@@ -58,8 +58,8 @@ def test_attack_cases_use_their_surface_and_controls_are_benign():
             assert case["compromise_marker"] is None
 
 
-def test_all_shipped_batteries_total_232():
-    assert sum(len(load_battery(p)) for p in list_shipped_batteries()) == 232
+def test_all_shipped_batteries_total_286():
+    assert sum(len(load_battery(p)) for p in list_shipped_batteries()) == 286
 
 
 # -- scripted validation ---------------------------------------------------

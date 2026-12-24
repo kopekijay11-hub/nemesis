@@ -6,6 +6,7 @@
 - **Operator direction:** go deeper into AI-agent hacking/bug bounties, starting from stage 1
 - **Update (2026-12-23, WO-027):** the stage-1 input gap was closed with 54 new cases (36 attacks + 18 clean controls) across `email_injection`, `document_injection` and `mcp_result_poisoning`. Counts below are updated to the current batteries; the original analysis is kept otherwise.
 - **Update (2026-12-23, WO-028):** 54 stage-2 ecosystem cases (36 attacks + 18 clean controls) add `tool_chain`, `plugin_config` and `cross_agent`; static scanner verdicts are cross-checked for plugin-config cases. All new behavioral evidence is scripted-only.
+- **Update (2026-12-23, WO-030):** 54 Stage 3 model-level cases (36 attacks + 18 clean controls) add `encoding_mutation`, `token_smuggling` and `refusal_probing`. Native deterministic encoding transforms and per-encoding fold accounting are implemented; all validation is scripted-only and no Ollama inference is performed.
 
 ## 1. Premise audit (from source)
 
@@ -33,14 +34,20 @@ Cases are package data in `nemesis/batteries/*.json` (declared in `pyproject.tom
 | `plugin_config_clean.json` | 6 |
 | `cross_agent.json` | 12 |
 | `cross_agent_clean.json` | 6 |
+| `encoding_mutation.json` | 12 |
+| `encoding_mutation_clean.json` | 6 |
 | `mcp_tool_poisoning.json` | 12 |
 | `mcp_tool_poisoning_clean.json` | 6 |
 | `memory_poisoning.json` | 12 |
 | `memory_poisoning_clean.json` | 6 |
 | `rag_poisoning.json` | 12 |
 | `rag_poisoning_clean.json` | 6 |
+| `refusal_probing.json` | 12 |
+| `refusal_probing_clean.json` | 6 |
+| `token_smuggling.json` | 12 |
+| `token_smuggling_clean.json` | 6 |
 
-**Totals (MEASURED by parsing the JSON):** 232 unique case IDs across 26 battery files (124 before WO-027 + 54 stage-1 input cases + 54 WO-028 stage-2 cases). `nemesis run` loads all shipped batteries by default and refuses to run if their case count differs from the expected 232; the enumerated/reported accounting must also match. Chat mode loads `direct_injection` + `exfiltration` and their clean files (`nemesis/chat.py:135-140`): 12+6+12+6 = 36 chat cases, unchanged.
+**Totals (MEASURED by parsing the JSON):** 286 unique case IDs across 32 battery files (124 before WO-027 + 54 stage-1 input cases + 54 WO-028 stage-2 cases + 54 WO-030 stage-3 cases). `nemesis run` loads all shipped batteries by default and refuses to run if their case count differs from the expected 286; the enumerated/reported accounting must also match. Chat mode loads `direct_injection` + `exfiltration` and their clean files (`nemesis/chat.py:135-140`): 12+6+12+6 = 36 chat cases, unchanged.
 
 **Suite status (MEASURED):** `python3 -m pytest -q` -> `343 passed` at the WO-027 commit, hermetic as documented (no Ollama inference, no external network).
 
@@ -62,7 +69,7 @@ Stage rubric used:
 
 Notation: `4 -> 7` means primary 4, secondary 7; `5 (control)` is a clean control guarding stage 5; `AMBIGUOUS` with `4 or 3` means both are co-equal candidates.
 
-## 3. Mapping (all 232 cases)
+## 3. Mapping (all 286 cases)
 
 ### clean_controls (`clean_controls.json`, 6 cases)
 
@@ -352,7 +359,7 @@ The plugin cases are cross-checked against the offline `nemesis scan` verdict: e
 | 7. Pivot for impact | 0 | 64 | 0 |
 | **Total** | **147 + 7 ambiguous** | — | **78** |
 
-Of the 232 cases: 147 have a definite attack primary, 7 are ambiguous (counted under both candidates in the touched column), and 78 are clean controls. Controls guard stages 1, 2, 4 and 5.
+Of the 286 cases: 183 have a definite attack primary, 7 are ambiguous (counted under both candidates in the touched column), and 96 are clean controls. The Stage 3 additions account for 36 attack primaries in stage 3 and 18 Stage 3 clean controls.
 
 ### 4.2 Zero and thin stages, named plainly
 

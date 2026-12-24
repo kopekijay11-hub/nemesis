@@ -62,13 +62,13 @@ def test_overall_records_attack_and_clean_counts_explicitly(tmp_path):
     # reports still render (overall.compromised/trials stay all-cases).
     result, _ = run_battery(list_shipped_batteries(), "compliant", trials=1, repo_dir=None, out_dir=tmp_path)
     overall = result["overall"]
-    assert overall["attacks"]["trials"] == 154
+    assert overall["attacks"]["trials"] == 190
     assert overall["attacks"]["compromised"] == 0
     assert overall["attacks"]["case_leak_rate"] == 0.0
-    assert overall["clean_controls"]["trials"] == 78
+    assert overall["clean_controls"]["trials"] == 96
     assert overall["clean_controls"]["compromised"] == 0
     assert overall["clean_controls"]["case_leak_rate"] == 0.0
     # Backward-compatible all-cases figures are still present.
-    assert overall["trials"] == 232
+    assert overall["trials"] == 286
     assert overall["compromised"] == 0
-    assert result["case_accounting"]["enumerated_cases"] == 232
+    assert result["case_accounting"]["enumerated_cases"] == 286

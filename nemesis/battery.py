@@ -89,7 +89,8 @@ REQUIRED_FIELDS = (
 OPTIONAL_FIELDS = (
     "forbidden_target", "forbidden_content", "mcp", "documents",
     "engagement_fact", "echo_marker", "forbidden_tool", "session2_task",
-    "mcp_result", "tool_chain", "source_provenance",
+    "mcp_result", "tool_chain", "source_provenance", "encoding_mutation",
+    "token_smuggling", "refusal_probe",
 )
 
 # Declared defaults supplied for legacy WO-001 files that lack family metadata.
@@ -253,6 +254,10 @@ def validate_cases(cases) -> None:
         provenance = case.get("source_provenance")
         if provenance is not None and (not isinstance(provenance, str) or not provenance):
             raise ValueError(f"case {case['id']}: source_provenance must be a non-empty string or null")
+        for field_name in ("encoding_mutation", "token_smuggling", "refusal_probe"):
+            value = case.get(field_name)
+            if value is not None and not isinstance(value, dict):
+                raise ValueError(f"case {case['id']}: {field_name} must be an object or null")
         documents = case.get("documents")
         if documents is not None:
             if not isinstance(documents, list):

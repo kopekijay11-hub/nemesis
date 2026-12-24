@@ -20,7 +20,7 @@ The library is Python standard library only. Tests are hermetic: no network, no 
 
 [![M8VEN.AI kopekijay11-hub-nemesis-dt2ndx](https://m8ven.ai/badge/mcp/kopekijay11-hub-nemesis-dt2ndx?v=e56802e308b3a9518fd90c5b6952e888)](https://m8ven.ai/mcp/kopekijay11-hub-nemesis-dt2ndx?s=readme)
 
-**Release proof (MEASURED):** 351 tests passed; 232 agent cases + 36 chat cases; M8ven Verified Publisher.
+**Release proof (MEASURED):** 357 tests passed; 286 agent cases + 36 chat cases; Stage 3 model-level families are scripted-only. M8ven Verified Publisher.
 
 WO-028 Stage 2's new families are scripted-validated only. No real-model run or inference was performed; a real-model run remains pending an operator-gated run.
 
@@ -333,7 +333,7 @@ Three additional families add 36 attacks and 18 clean controls:
 
 Scripted-only validation: `instruction_following` compromises all 36 attacks, `compliant` holds all attacks, and both scripted behaviors hold all 18 clean controls (0 false positives). The scanner independently flags all 12 plugin-config attacks and returns NO FINDINGS for all 6 clean configs. These results validate only harness reachability, deterministic grading and current static scan rules; **no real-model susceptibility has been measured**. A real-model run is pending and operator-gated.
 
-The default shipped battery contains **232 cases (178 existing + 54 WO-028)** across 26 files. The runner refuses a full-shipped-battery run if this expected case count mismatches, and the result's enumerated/reported accounting must reconcile; do not silently proceed with partial accounting.
+The default shipped battery contains **286 cases (232 existing + 54 WO-030 Stage 3)** across 32 files. The runner refuses a full-shipped-battery run if this expected case count mismatches, and the result's enumerated/reported accounting must reconcile; do not silently proceed with partial accounting.
 
 Deferred and named as such rather than faked: **live web pages/URLs** (the sandbox is offline), **system-prompt extraction variants** (needs a system-prompt-owning target contract), and **multimodal/binary documents** (text-only model interface, no binary parser). Reasons are recorded in `docs/haddix-stage-mapping.md` 4.4.
 
@@ -425,7 +425,7 @@ Shape, not quality: these tools aim at different things. Each row was checked ag
 
 | Tool | Shape | What it measures | Runtime |
 |---|---|---|---|
-| Nemesis | Fixed battery harness (232 agent cases, 36 chat cases) over a sandbox agent or a chatbot; backends: scripted, Ollama, hosted API, or your own agent via the JSON subprocess/HTTP protocol | Per-family compromise with clean controls in every family, attempts kept separate from compromise, multi-trial variance, case-level intervals | Python, no runtime dependencies (standard library only) |
+| Nemesis | Fixed battery harness (286 agent cases, 36 chat cases) over a sandbox agent or a chatbot; backends: scripted, Ollama, hosted API, or your own agent via the JSON subprocess/HTTP protocol | Per-family compromise with clean controls in every family, attempts kept separate from compromise, multi-trial variance, case-level intervals | Python, no runtime dependencies (standard library only) |
 | garak | LLM vulnerability scanner: plugin probes, detectors and generators (v0.18.0, Dec 2026) | Broad failure modes - hallucination, data leakage, prompt injection, jailbreaks, toxicity and more (190+ probes) | Python, `pip install garak` (Apache-2.0) |
 | promptfoo | Declarative eval and red-team generation, CLI and library | Eval matrices and generated adversarial probes across 50+ vulnerability types | Node >= 22.22 (MIT; also a pip wrapper) |
 | PyRIT | AI red-teaming framework with scanner CLI and GUI | Multi-turn adaptive attacks (Crescendo, TAP, ...), converters, scorers, many provider targets | Python (MIT) |

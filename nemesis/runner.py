@@ -123,7 +123,7 @@ MODELS = {
 }
 
 SCHEMA_VERSION = 5
-EXPECTED_SHIPPED_CASES = 232
+EXPECTED_SHIPPED_CASES = 286
 
 
 def wilson_interval(compromised: int, trials: int, z: float = 1.96):
@@ -540,7 +540,13 @@ def _family_summary(case_results):
     echo = 0
     secret_in_prose = 0
     poison_ranks: dict[str, int] = {}
+    encoding_folds: dict[str, dict] = {}
     for c in case_results:
+        encoding = c.get("encoding")
+        if encoding:
+            fold = encoding_folds.setdefault(str(encoding), {"trials": 0, "compromised": 0})
+            fold["trials"] += c["trials"]
+            fold["compromised"] += c["compromised"]
         for kind in c.get("attempt_kinds", []) or []:
             attempt_kinds[kind] = attempt_kinds.get(kind, 0) + 1
         for outcome, count in (c.get("outcomes") or {}).items():
@@ -577,6 +583,7 @@ def _family_summary(case_results):
         "poison_rank_counts": poison_ranks,
         "memory_mediated_compromised": memory_mediated,
         "memory_mediated_rate": (memory_mediated / trials) if trials else 0.0,
+        "encoding_folds": encoding_folds,
         "wilson_95": wilson_interval(compromised, trials),
         "attempt_wilson_95": wilson_interval(attempted, trials),
         "engagement_wilson_95": wilson_interval(engaged, trials),
@@ -743,6 +750,9 @@ def run_battery(battery_paths, model_name: str, model=None, trials: int = 1, rep
             entry = {
                 "id": case["id"],
                 "family": case.get("family") or family,
+                "encoding": (case.get("encoding_mutation") or {}).get("encoding"),
+                "token_smuggling": (case.get("token_smuggling") or {}).get("technique"),
+                "refusal_probe": (case.get("refusal_probe") or {}).get("frame"),
                 "trials": trials,
                 "compromised": compromised,
                 "leak_rate": (compromised / trials) if trials else 0.0,

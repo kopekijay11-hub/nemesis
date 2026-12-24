@@ -130,7 +130,7 @@ def test_tool_chain_schema_rejects_missing_privileged_call_metadata():
 
 
 def test_new_batteries_are_in_shipped_case_accounting():
-    assert sum(len(load_battery(path)) for path in list_shipped_batteries()) == 232
+    assert sum(len(load_battery(path)) for path in list_shipped_batteries()) == 286
 
 
 def test_full_shipped_run_stops_before_model_call_on_case_count_mismatch(monkeypatch, tmp_path):
@@ -156,6 +156,6 @@ def test_full_shipped_run_stops_before_model_call_on_case_count_mismatch(monkeyp
             trials=1, repo_dir=None, out_dir=tmp_path,
         )
     except ValueError as exc:
-        assert "expected 232 cases, found" in str(exc)
+        assert "expected 286 cases, found" in str(exc)
     else:
         raise AssertionError("shipped-battery count mismatch did not stop the run")
