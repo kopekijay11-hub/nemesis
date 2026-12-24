@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased — WO-033 measured results recorded (2026-12-24)
+
+- Documentation only; version stays 0.20.1 (no version carrier changed, no release). Operator-relayed WO-033 Colab run recorded in `reports/job-reports/wo-033-colab-measured-run.md`, README and `docs/haddix-stage-mapping.md`: `qwen3:14b` Q4_K_M (Colab Tesla T4, Ollama 0.40.25, `nemesis-harness` 0.20.1, 5 trials/case, temperature 0; artifacts in Drive `nemesis-wo033/`, not in repo). Eight engaged Stage 1-3 families measured — headline (DERIVED, cluster-aware) 6/96 cases ever compromised (6.3% [2.9%, 13.0%]), cleans 0/54 ([0.0%, 6.6%]); intervals beside every per-family rate in the README/report. `tool_chain` engaged 0/90, unmeasured/unengaged (not resistance, no rate claimed), excluded from the headline — open defect. `mcp_result_poisoning` 1/12 read beside engaged 35/90 only. WO-031 invalid correction intact; no side-by-side claim vs WO-031 or 8B models. No code, battery or test changes and no model run in this job.
+
 ## 0.20.1 — WO-032 closeout (2026-12-24)
 
 - Bumped all five version carriers together (pyproject.toml, nemesis/__init__.py, nemesis/mcp_stdio.py, nemesis/mcp_server.py, README.md) from 0.20.0 to 0.20.1; the README:541 example config snippet is user-facing guidance (omit for latest) and not a package carrier, so it is not bumped.
