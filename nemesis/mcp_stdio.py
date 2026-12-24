@@ -134,7 +134,7 @@ class StdioMCPClient:
             "params": {
                 "protocolVersion": CLIENT_PROTOCOL_VERSION,
                 "capabilities": {},
-                "clientInfo": {"name": "nemesis-harness", "version": "0.20.0"},
+                "clientInfo": {"name": "nemesis-harness", "version": "0.20.1"},
             },
         })
         response = self._receive(_REQUEST_INITIALIZE)

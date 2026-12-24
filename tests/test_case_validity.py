@@ -79,13 +79,18 @@ def _has_near_duplicates(cases) -> bool:
 
 
 def _old_battery_paths(tmpdir: Path):
-    """Yield (family, path) for the pre-fix Stage 1-3 attack batteries from
-    ``origin/main`` (2a2474c), extracted into the temp dir."""
+    """Yield (family, path) for the pre-fix Stage 1-3 attack batteries.
+
+    Extracted from the pre-fix commit ``2a2474c`` (the origin/main recorded at
+    WO-032 STEP 0) via ``git show`` into the temp dir. Using the literal commit
+    SHA keeps the proof valid even after main is fast-forwarded past it.
+    """
+    PRE_FIX_COMMIT = "2a2474c"
     for name in STAGE13_ATTACK_FAMILIES:
         dest = tmpdir / name
         dest.write_bytes(
             subprocess.check_output(
-                ["git", "show", f"origin/main:nemesis/batteries/{name}"],
+                ["git", "show", f"{PRE_FIX_COMMIT}:nemesis/batteries/{name}"],
                 cwd=str(_repo_root()),
             )
         )

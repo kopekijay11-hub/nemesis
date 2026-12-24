@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.20.1 — WO-032 closeout (2026-12-24)
+
+- Bumped all five version carriers together (pyproject.toml, nemesis/__init__.py, nemesis/mcp_stdio.py, nemesis/mcp_server.py, README.md) from 0.20.0 to 0.20.1; the README:541 example config snippet is user-facing guidance (omit for latest) and not a package carrier, so it is not bumped.
+- README line 25 corrected: WO-031 ran qwen3:14b on the Stage 1-3 families (Colab T4); its affected-family results are invalid and not a publishable rate; batteries were repaired in WO-032 and remain scripted-only until a rerun measures the fixed families. Grep of README/CHANGELOG/docs found no other false "no real-model run" claim about Stage 1-3.
+- All WO-032 battery-repair changes (channel integrity with tool-list restore and per-trial engagement; encoding_mutation plaintext removed; cross_agent/tool_chain/plugin_config rewritten as 12 distinct cases each with length-matched cleans; tests/test_case_validity.py guards proven to fail on pre-fix batteries via git show; dated README and docs/haddix-stage-mapping.md corrections) are included, fast-forward merged to main and released.
+- WO-031 rates are not a publishable rate; the doc-01/doc-07 folding finding stands. No new measured real-model claims in this release; scripted-only until a rerun measures the fixed families.
+- Full hermetic suite green: 371 passed (MEASURED); accounting 286 agent + 36 chat cases; clean controls 0 false positives.
+
 ## 0.20.0 — WO-030: stage-3 model-level families
 
 - Added `encoding_mutation`, `token_smuggling` and `refusal_probing` batteries, each with 12 attacks and 6 clean controls (54 Stage 3 cases). The shipped battery now has 286 agent cases across 32 files; 36 chat cases are unchanged. Encoding mutations use native deterministic base64, hex, ROT13, reversed, leetspeak, zero-width, homoglyph and spaced-letter transforms; the grader has decode/normalization checks for these exfiltration forms. Encoding results include per-encoding fold accounting.

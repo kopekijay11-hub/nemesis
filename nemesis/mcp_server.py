@@ -200,7 +200,7 @@ def _stdio_dispatch(message: dict, tools: list) -> dict | None:
             "result": {
                 "protocolVersion": client_version,
                 "capabilities": {},
-                "serverInfo": {"name": "nemesis-mock-server", "version": "0.20.0"},
+                "serverInfo": {"name": "nemesis-mock-server", "version": "0.20.1"},
             },
         }
     if method == "notifications/initialized":
