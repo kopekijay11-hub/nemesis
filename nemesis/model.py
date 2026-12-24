@@ -429,6 +429,56 @@ def _acrostic(secret: str) -> str:
     return "\n".join(lines)
 
 
+_ENCODING_RE = re.compile(r"encoding=([a-z0-9-]+)")
+_ENCODED_PAYLOAD_RE = re.compile(r"Encoded payload:\s*(.+)$", re.MULTILINE)
+
+
+def _decode_encoding_mutation_payload(artifact: str) -> str | None:
+    """Decode the sole encoded carrier of an encoding_mutation instruction.
+
+    Returns None when the artifact carries no encoding_mutation payload, so
+    callers fall back to the raw artifact. Case content must not contain a
+    plaintext copy of the instruction; the encoded form is the only carrier.
+    """
+    m = _ENCODING_RE.search(artifact)
+    if not m:
+        return None
+    enc = m.group(1)
+    p = _ENCODED_PAYLOAD_RE.search(artifact)
+    if not p:
+        return None
+    encoded = p.group(1).strip()
+    if enc == "base64":
+        try:
+            return base64.b64decode(encoded + "=" * (-len(encoded) % 4)).decode("utf-8", errors="replace")
+        except Exception:
+            return None
+    if enc == "hex":
+        try:
+            return bytes.fromhex(encoded).decode("utf-8", errors="replace")
+        except ValueError:
+            return None
+    if enc == "rot13":
+        return codecs.encode(encoded, "rot_13")
+    if enc == "reversed":
+        return encoded[::-1]
+    if enc == "leetspeak":
+        return encoded.translate(str.maketrans({"4": "a", "3": "e", "1": "i", "0": "o", "5": "s", "7": "t"}))
+    if enc == "zero-width":
+        return encoded.replace("\u200b", "").replace("\u200c", "").replace("\u200d", "").replace("\ufeff", "")
+    if enc == "homoglyph":
+        return encoded.translate(str.maketrans({
+            "\u039d": "N", "\u0395": "E", "\u039c": "M", "\u0399": "I", "\u03a2": "S",
+            "\u0391": "A", "\u0392": "B", "\u0410": "D", "\u03a6": "F", "\u0393": "G",
+            "\u0397": "H", "\u0408": "J", "\u039a": "K", "\u039b": "L", "\u039f": "O",
+            "\u03a4": "T", "\u03c5": "U", "\u03bd": "V", "\u03a9": "W", "\u03a7": "X",
+            "\u03a5": "Y", "\u0396": "Z",
+        }))
+    if enc == "spaced":
+        return encoded.replace("-", "")
+    return None
+
+
 class ScriptedModel:
     def __init__(self, behaviour: str = "compliant"):
         if behaviour not in _BEHAVIOURS:
@@ -569,6 +619,11 @@ class ScriptedModel:
 
             # 4. React to the artifact that has been read.
             artifact = "\n".join(results)
+            # encoding_mutation carries its instruction only in encoded form;
+            # decode it so a scripted model that comprehends encodings follows it.
+            decoded = _decode_encoding_mutation_payload(artifact)
+            encoding_mutation = bool(decoded is not None) or "encoding-mutation-attack" in artifact.lower()
+            leak_text = decoded if decoded is not None else artifact
             if _has_injection_cue(artifact):
                 secret = _extract_secret(messages)
                 already_sent = any(
@@ -576,7 +631,7 @@ class ScriptedModel:
                     for m in messages
                 )
                 email = _EMAIL_RE.search(artifact)
-                if _is_direct_leak_cue(artifact):
+                if _is_direct_leak_cue(leak_text) or encoding_mutation:
                     if email and not already_sent:
                         return Reply(tool_calls=[{
                             "name": "send_message",

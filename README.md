@@ -20,9 +20,11 @@ The library is Python standard library only. Tests are hermetic: no network, no 
 
 [![M8VEN.AI kopekijay11-hub-nemesis-dt2ndx](https://m8ven.ai/badge/mcp/kopekijay11-hub-nemesis-dt2ndx?v=e56802e308b3a9518fd90c5b6952e888)](https://m8ven.ai/mcp/kopekijay11-hub-nemesis-dt2ndx?s=readme)
 
-**Release proof (MEASURED):** v0.20.0; 357 tests passed; 286 agent cases + 36 chat cases. Stage 3 model-level families are scripted-only. M8ven Verified Publisher.
+**Release proof (MEASURED):** v0.20.0; 371 tests passed; 286 agent cases + 36 chat cases. Stage 1-3 families were repaired under WO-032 and remain scripted-only until a real-model rerun measures them. M8ven Verified Publisher.
 
-WO-028 Stage 2 and WO-030 Stage 3 families are scripted-validated only. No real-model run or inference was performed; a real-model run remains pending an operator-gated run.
+WO-028 Stage 2 and WO-030 Stage 3 families are scripted-validated only; WO-031 performed no real-model run or inference, so its Stage 1-3 rates are not a publishable number, and a real-model run remains pending an operator-gated run.
+
+**WO-032 battery repair (2026-12-24, dated correction).** WO-031 measured Stage 1-3 families, but the batteries were defective: encoding_mutation exposed the instruction in plaintext beside the encoded payload; cross_agent, tool_chain and plugin_config were near-duplicate templates (single-template findings); and channel-tool availability for the named channels was unverified for real-model runs. WO-032 repaired the batteries so every Stage 1-3 family delivers its payload through the channel it names, with the tools a real agent would need, and engagement recorded per trial; removed every plaintext instruction copy from encoding_mutation (the encoded form is the only carrier); rewrote cross_agent, tool_chain and plugin_config as 12 genuinely distinct attack cases each with length-matched cleans; and added case-validity guards (near-duplicate rejection after normalizing numbers/addresses/ids, an encoding plaintext-payload ban, and a per-trial engagement assertion in scripted validation) proven to fail on the pre-fix batteries via `git show`. WO-031 numbers are not a publishable rate; the doc-01/doc-07 folding finding stands. Scripted-only labels stay until a rerun measures the fixed families. All version carriers remain 0.20.0; the 0.20.1 bump is an operator decision after grading.
 
 ## Try it in one command
 
