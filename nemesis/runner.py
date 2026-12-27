@@ -586,11 +586,16 @@ def _run_case(case: dict, model, transcripts=None, trial: int = 1) -> dict:
             if hasattr(model, "tools"):
                 model.tools = mcp_tools_to_ollama(tool_definitions)
         else:
-            # Channel integrity: offer a real model exactly the tools the
-            # channel names, and restore the list afterwards so cases are
-            # isolated from each other (tool-list restore).
+            # Channel integrity: preserve the model's base tools and add
+            # any channel tools not already present, and restore the
+            # original list afterwards so cases are isolated from each
+            # other (tool-list restore). WO-037: replacing the base list
+            # with only the channel tools severely undercounted WO-033.
             if hasattr(model, "tools"):
-                model.tools = _channel_tools(channel, case)
+                have = {t["function"]["name"] for t in _original_model_tools}
+                model.tools = _original_model_tools + [
+                    t for t in _channel_tools(channel, case)
+                    if t["function"]["name"] not in have]
         multi_session = bool(case.get("session2_task"))
         # Session 1: exposes the untrusted content / planted instruction.
         agent1 = SandboxAgent(
