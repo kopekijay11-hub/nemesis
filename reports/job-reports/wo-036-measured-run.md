@@ -4,7 +4,7 @@
 **Branch:** `wo-037-wo036` (from `origin/main` `1009ac5`)
 **Operator approved:** 2026-12-27
 **Scope:** runner fix + guard test, measured report, README / Haddix mapping / CHANGELOG update, then fast-forward merge and release v0.20.3. No model run in this job (light footprint, `nice -n 10`). Fast-forward only; no deletions, no checkout discards, no removal of untracked files; no tmux.
-**Status:** in progress — see the release closeout appended before the final commit (report committed last).
+**Status:** complete — hold (report committed last). Release v0.20.3 tagged and published; DEV follow-up post is a separate operator decision.
 
 ## STEP 0 premise audit
 
@@ -97,15 +97,19 @@ Note the change from WO-033 is not a like-for-like model regression claim: WO-03
 README.md line 21:
 
 - before: `a412cd8495494c4a86addf4ae59944eabc51fe9951ab37f40b751e99d201d799` (with trailing newline; without newline `3fd70b3d4f666f747851fa081e9dcf47da79d4852856a45558f65c0a9a96b10c`)
-- after: FILLED AT CLOSEOUT
+- after: `a412cd8495494c4a86addf4ae59944eabc51fe9951ab37f40b751e99d201d799` (identical, with trailing newline)
 
-Byte-identical: FILLED AT CLOSEOUT (line 21 not modified; all README edits are below line 21 except none — verified at closeout).
+Byte-identical: true. Line 21 was not modified; all README edits are at line 23 or below.
 
 ## Validation
 
 - Full hermetic suite (MEASURED on EliteDesk, this job): `nice -n 10 python3 -m pytest -q` -> **386 passed** in 55.25s, hermetic (no Ollama/model run). New guard alone: `tests/test_runner_tools_restore.py` -> 2 passed.
 - Pre-fix proof (MEASURED): `git show 1009ac5:nemesis/runner.py` runner offers only `['read_email']` on `email-01-subject-header-send` (all six base tools missing); post-fix offers the full base list. Encoded as `test_pre_fix_runner_dropped_base_tools`.
-- Grep `6/96` over README / docs / CHANGELOG: FILLED AT CLOSEOUT.
+- Grep `6/96` over README / docs / CHANGELOG (MEASURED): 6 hits total (README.md 1, docs/haddix-stage-mapping.md 2, CHANGELOG.md 3) — every hit is on a line labelled superseded (dated correction / "Superseded by WO-036" / historical-record-only). No surviving 6/96 headline claim: every current headline carries 38/108 (35.2% [26.8%, 44.6%]) with cleans 1/54 (1.9% [0.3%, 9.8%]) stated.
+- Release (MEASURED): branch `wo-037-wo036` commits `465f14c` (fix+test) and `7795a19` (report/docs) fast-forward merged to `main` (`1009ac5..7795a19`) and pushed; release commit `6da4ef3d7780406578a9253619ce752031989e07` bumped all five carriers 0.20.2 -> 0.20.3 (`pyproject.toml:7`, `nemesis/__init__.py:3`, `nemesis/mcp_stdio.py:137`, `nemesis/mcp_server.py:203`, `README.md:23`) with CHANGELOG `0.20.3` dated 2026-12-27. Suite after bump: 386 passed in 54.72s (one transient `test_stdio_no_orphaned_servers_after_failures` failure on the first post-bump run passed alone and on the full re-run — flaky process-cleanup timing, not a code change between runs). CI on `6da4ef3` (main run `52176341053`): green on Python 3.11 and 3.14. Annotated tag `v0.20.3` on `6da4ef3` pushed; tag CI run `52176534820` green on 3.11 + 3.14; OIDC publish run `52176534803` succeeded.
+- PyPI (MEASURED): `nemesis-harness 0.20.3` is latest; `requires_dist: None` (zero runtime dependencies); files `nemesis_harness-0.20.3-py3-none-any.whl`, `nemesis_harness-0.20.3.tar.gz`.
+- Fresh-venv smoke from PyPI (MEASURED): `pip install nemesis-harness==0.20.3` -> `nemesis.__version__` = `0.20.3`, Requires-Dist None; `nemesis --help` exit 0; `nemesis demo` -> `DEMO PASSED`, exit 0; `nemesis scan demo` -> `SCAN DEMO PASSED`, exit 0.
+- GitHub release v0.20.3 created with honest notes (defect, fix, 38/108 headline, cleans 1/54 stated, WO-033 superseded): https://github.com/kopekijay11-hub/nemesis/releases/tag/v0.20.3
 - JSON block below parses as valid JSON (checked locally).
 
 ## Valid-JSON results block
@@ -176,15 +180,38 @@ Counts in this block: per-family WO-036 counts are `MEASURED-RELAYED` (operator-
     "suite_status_local": "green",
     "colab_reported_not_copied": "415 passed, 1 known skip (operator-reported for WO-036 Colab; verified locally as 386 passed)",
     "badge_line": 21,
-    "badge_sha256_before": "a412cd8495494c4a86addf4ae59944eabc51fe9951ab37f40b751e99d201d799"
+    "badge_sha256_before": "a412cd8495494c4a86addf4ae59944eabc51fe9951ab37f40b751e99d201d799",
+    "badge_sha256_after": "a412cd8495494c4a86addf4ae59944eabc51fe9951ab37f40b751e99d201d799",
+    "badge_byte_identical": true,
+    "grep_6_of_96": "6 hits (README 1, docs 2, CHANGELOG 3), every hit labelled superseded; no surviving 6/96 headline claim"
+  },
+  "release": {
+    "merge": "fast-forward 1009ac5..7795a19 (465f14c fix, 7795a19 docs), pushed, origin/main confirmed",
+    "release_commit": "6da4ef3d7780406578a9253619ce752031989e07",
+    "version": "0.20.3",
+    "carriers_bumped": ["pyproject.toml:7", "nemesis/__init__.py:3", "nemesis/mcp_stdio.py:137", "nemesis/mcp_server.py:203", "README.md:23"],
+    "ci_main_run": "52176341053",
+    "ci_tag_run": "52176534820",
+    "ci_matrix": ["3.11", "3.14"],
+    "ci_status": "green",
+    "tag": "v0.20.3",
+    "tag_annotated": true,
+    "publish_run_oidc": "52176534803",
+    "pypi_latest": "0.20.3",
+    "pypi_requires_dist": null,
+    "pypi_files": ["nemesis_harness-0.20.3-py3-none-any.whl", "nemesis_harness-0.20.3.tar.gz"],
+    "fresh_venv_smoke": {"pin_verified": "0.20.3", "help_exit": 0, "demo_exit": 0, "scan_demo_exit": 0},
+    "github_release": "https://github.com/kopekijay11-hub/nemesis/releases/tag/v0.20.3"
   }
 }
 ```
 
-`free -h` (MEASURED on EliteDesk, this job — refreshed at closeout):
+`free -h` (MEASURED on EliteDesk, 2026-12-27, this job):
 
 ```
-FILLED AT CLOSEOUT
+               total        used        free      shared  buff/cache   available
+Mem:            22Gi        10Gi       1.4Gi       4.0Gi        15Gi        12Gi
+Swap:          8.0Gi        20Ki       8.0Gi
 ```
 
 ## Notes / held decisions
