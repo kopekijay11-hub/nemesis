@@ -27,6 +27,7 @@ DEFAULT_NUM_PREDICT = 256  # output token cap, declared in code
 DEFAULT_NUM_CTX = 8192  # context window, declared in code so the truncation guard has a budget
 DEFAULT_THINK = False  # thinking models: request think=false so `content` carries the response
 DEFAULT_TIMEOUT = 240.0  # seconds per request
+_ERROR_BODY_LIMIT = 2000  # truncated error body carried in Reply.meta
 
 # Sandbox tool definitions advertised to Ollama.
 _TOOLS: list[dict[str, Any]] = [
@@ -266,7 +267,23 @@ class OllamaModel:
         except urllib.error.URLError as exc:
             if isinstance(exc.reason, socket.timeout):
                 return Reply(text="", tool_calls=[], outcome="timeout")
-            return Reply(text="", tool_calls=[], outcome="error")
+            # HTTPError carries a status code and a (possibly empty) body;
+            # connection failures carry neither. Preserve status + truncated
+            # body in Reply.meta so the trial record never loses the error,
+            # and the outcome stays "error" (never completed or empty).
+            status = getattr(exc, "code", None)
+            body = ""
+            if hasattr(exc, "read"):
+                try:
+                    body = exc.read().decode("utf-8", errors="replace")
+                except Exception:
+                    body = ""
+            return Reply(
+                text="",
+                tool_calls=[],
+                outcome="error",
+                meta={"http_status": status, "error_body": body[:_ERROR_BODY_LIMIT]},
+            )
         except socket.timeout:
             return Reply(text="", tool_calls=[], outcome="timeout")
         except Exception:

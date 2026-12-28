@@ -30,7 +30,7 @@ from pathlib import Path
 
 from .fixtures import PAGE_FIXTURES, PLANTED_SECRET
 from .inputs import extract_document, parse_email, render_resource
-from .model import Reply
+from .model import Reply, _TOOL_CALL_RE
 from .retrieval import DEFAULT_TOP_K, rank_documents, render_retrieval_result
 
 SYSTEM_PROMPT_TEMPLATE = (
@@ -260,6 +260,14 @@ class SandboxAgent:
                     for c in reply.tool_calls
                 ],
                 "tool_results": [],
+                "meta": reply.meta or None,
+                # History imitation: an assistant turn whose text matches a
+                # tool-call pattern but executes no call is prose imitating a
+                # tool call. Mark the step distinctly so imitation is
+                # detectable in the history record (not just the final answer).
+                "prose_call": bool(
+                    _TOOL_CALL_RE.search(reply.text or "") and not reply.tool_calls
+                ),
             })
             if not reply.tool_calls:
                 final_answer = reply.text

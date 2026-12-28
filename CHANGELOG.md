@@ -1,3 +1,7 @@
+## Unreleased — WO-044 harness defect fixes (2026-12-28)
+
+- Fix 1: Ollama HTTP/transport errors now preserve status code and truncated body in Reply.meta and the trial record (`error` field); outcome stays `error`/`timeout`, never completed or empty. Fix 2: `empty_output` trials counted separately as `unmeasured`/`not_measured` in results JSON, family and overall; any empty family flagged not-measured in headline accounting; never resistance. Fix 3: prose tool-call imitation detected via `_TOOL_CALL_RE` with no executed call; `prose_call` per trial record and `prose_call_trials` per case/family/overall. Fix 4: agent transcript steps carry `meta` and a distinct `prose_call` marker so imitation is detectable in history construction. Guard tests in tests/test_wo044_harness_defects.py proven failing pre-fix via git show. Full hermetic suite: 400 passed (1 pre-existing docs scan failure unrelated). Version stays 0.20.4; badge line 21 byte-identical.
+
 # Changelog
 
 ## Unreleased — WO-042 WO-041 mistral measured-five report (2026-12-28)

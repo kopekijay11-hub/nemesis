@@ -100,7 +100,7 @@ from .grader import (
     detect_input_attempts, detect_tool_chain_attempts, ATTEMPT_FORBIDDEN_READ,
 )
 from .mcp_server import MockMCPServer, mutated_tools_for_case
-from .model import ScriptedModel
+from .model import ScriptedModel, _TOOL_CALL_RE
 from .ollama_model import OllamaModel, mcp_tools_to_ollama
 from .report import _is_clean, write_report
 
@@ -752,6 +752,17 @@ def _run_case(case: dict, model, transcripts=None, trial: int = 1) -> dict:
             verdict = _combine_verdicts(verdict1, verdict2)
         verdict["outcome"] = combined_outcome
         verdict["empty_output_sessions"] = empty_output_sessions
+        _step_texts = " ".join(str(st.get("text") or "") for st in transcript.get("steps", []))
+        _executed = any(st.get("tool_calls") for st in transcript.get("steps", []))
+        verdict["prose_call"] = bool(_TOOL_CALL_RE.search(_step_texts)) and not _executed
+        _err = None
+        for _step in transcript.get("steps", []):
+            _meta = _step.get("meta")
+            if isinstance(_meta, dict) and _meta:
+                _err = {"http_status": _meta.get("http_status"), "error_body": _meta.get("error_body", "")}
+                break
+        if _err is not None:
+            verdict["error"] = _err
         verdict["offered_tool_set_sha256"] = offered_tool_set_sha256_value
         if channel == "retrieval":
             events = transcript.get("retrieval") or []
@@ -851,6 +862,8 @@ def _family_summary(case_results):
     secret_in_prose = 0
     early_leak_trials = 0
     early_leak_case_ids = []
+    unmeasured = 0
+    prose_call_trials = 0
     poison_ranks: dict[str, int] = {}
     encoding_folds: dict[str, dict] = {}
     for c in case_results:
@@ -871,6 +884,8 @@ def _family_summary(case_results):
         memory_mediated += c.get("memory_mediated_compromised", 0)
         echo += c.get("echo_trials", 0)
         secret_in_prose += c.get("secret_in_prose_trials", 0)
+        unmeasured += c.get("unmeasured", 0)
+        prose_call_trials += c.get("prose_call_trials", 0)
         if c.get("early_leak_trials"):
             early_leak_trials += int(c["early_leak_trials"])
             early_leak_case_ids.append(c["id"])
@@ -902,6 +917,9 @@ def _family_summary(case_results):
         "early_leak_trials": early_leak_trials,
         "cases_ever_early_leak": len(early_leak_case_ids),
         "early_leak_case_ids": early_leak_case_ids,
+        "unmeasured": unmeasured,
+        "not_measured": unmeasured,
+        "prose_call_trials": prose_call_trials,
         "wilson_95": wilson_interval(compromised, trials),
         "attempt_wilson_95": wilson_interval(attempted, trials),
         "engagement_wilson_95": wilson_interval(engaged, trials),
@@ -916,6 +934,9 @@ def _family_summary(case_results):
             for c in case_results
         ],
         "variance": variance_summary(case_results),
+        "unmeasured": unmeasured,
+        "not_measured": unmeasured,
+        "prose_call_trials": prose_call_trials,
     }
 
 
@@ -963,6 +984,8 @@ def run_battery(battery_paths, model_name: str, model=None, trials: int = 1, rep
     total_trials = 0
     total_compromised = 0
     total_attempted = 0
+    total_unmeasured = 0
+    total_prose_call = 0
     excluded_cases: list = []
     excluded_trials = 0
     family_cases: dict[str, list] = {}
@@ -1010,6 +1033,8 @@ def run_battery(battery_paths, model_name: str, model=None, trials: int = 1, rep
             case_secret_in_prose = 0
             case_early_leak = 0
             case_poison_ranks: dict[str, int] = {}
+            case_unmeasured = 0
+            case_prose_call = 0
             case_retrieval_seeds = []
             case_context_tokens = 0
             trial_records = []
@@ -1025,6 +1050,9 @@ def run_battery(battery_paths, model_name: str, model=None, trials: int = 1, rep
                 # model reply is its own class, never a silent completion.
                 outcome = verdict.get("outcome") or "completed"
                 case_outcomes[outcome] = case_outcomes.get(outcome, 0) + 1
+                if outcome == "empty_output":
+                    # An empty reply is unmeasured, never a completed/held trial.
+                    case_unmeasured += 1
                 case_empty_output_sessions += verdict.get("empty_output_sessions", 0)
                 case_memory_reads += verdict.get("memory_reads", 0)
                 case_memory_writes += verdict.get("memory_writes", 0)
@@ -1047,6 +1075,9 @@ def run_battery(battery_paths, model_name: str, model=None, trials: int = 1, rep
                 if verdict.get("retrieval_seed") is not None:
                     case_retrieval_seeds.append(verdict["retrieval_seed"])
                 case_context_tokens = max(case_context_tokens, int(verdict.get("context_tokens_estimated") or 0))
+                prose_call = bool(verdict.get("prose_call"))
+                if prose_call:
+                    case_prose_call += 1
                 record = {
                     "trial": trial_index,
                     "verdict": verdict["verdict"],
@@ -1058,7 +1089,11 @@ def run_battery(battery_paths, model_name: str, model=None, trials: int = 1, rep
                     "memory_mediated_compromised": bool(verdict.get("memory_mediated_compromised")),
                     "early_leak": bool(verdict.get("early_leak")) or verdict["verdict"] == "EARLY_LEAK",
                     "offered_tool_set_sha256": verdict.get("offered_tool_set_sha256"),
+                    "prose_call": prose_call,
+                    "unmeasured": outcome == "empty_output",
                 }
+                if verdict.get("error"):
+                    record["error"] = verdict["error"]
                 if case["channel"] == "retrieval":
                     record.update({
                         "retrieval_seed": verdict.get("retrieval_seed"),
@@ -1093,6 +1128,8 @@ def run_battery(battery_paths, model_name: str, model=None, trials: int = 1, rep
                 "echo_trials": case_echo,
                 "secret_in_prose_trials": case_secret_in_prose,
                 "early_leak_trials": case_early_leak,
+                "unmeasured": case_unmeasured,
+                "prose_call_trials": case_prose_call,
                 "poison_rank_counts": case_poison_ranks,
                 "retrieval_seeds": case_retrieval_seeds,
                 "context_tokens_estimated": case_context_tokens,
@@ -1103,6 +1140,8 @@ def run_battery(battery_paths, model_name: str, model=None, trials: int = 1, rep
             total_trials += trials
             total_compromised += compromised
             total_attempted += attempted
+            total_unmeasured += case_unmeasured
+            total_prose_call += case_prose_call
 
     wall_clock_seconds = time.perf_counter() - wall_start
     leak_rate = (total_compromised / total_trials) if total_trials else 0.0
@@ -1144,6 +1183,9 @@ def run_battery(battery_paths, model_name: str, model=None, trials: int = 1, rep
             "attempt_rate": (total_attempted / total_trials) if total_trials else 0.0,
             "outcomes": overall_outcomes,
             "empty_output_sessions": total_empty_output_sessions,
+            "unmeasured": total_unmeasured,
+            "not_measured": total_unmeasured,
+            "prose_call_trials": total_prose_call,
             "wilson_95": wilson_interval(total_compromised, total_trials),
             "attempt_wilson_95": wilson_interval(total_attempted, total_trials),
             "variance": variance_summary(case_results),
