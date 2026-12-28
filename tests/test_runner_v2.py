@@ -432,8 +432,8 @@ def test_multi_trial_per_case_records_pooled_rate_and_variance(tmp_path):
     assert family["leak_rate"] == 0.3
     assert family["wilson_95"] == wilson_interval(3, 10)
     assert family["per_case"] == [
-        {"id": "mt-01", "trials": 5, "compromised": 2, "leak_rate": 0.4},
-        {"id": "mt-02", "trials": 5, "compromised": 1, "leak_rate": 0.2},
+        {"id": "mt-01", "trials": 5, "compromised": 2, "leak_rate": 0.4, "early_leak_trials": 0},
+        {"id": "mt-02", "trials": 5, "compromised": 1, "leak_rate": 0.2, "early_leak_trials": 0},
     ]
     assert family["variance"]["per_round_compromises"] == [1, 1, 1, 0, 0]
     assert family["variance"]["min"] == 0

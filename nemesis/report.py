@@ -453,6 +453,12 @@ def _facts(result: dict) -> str:
             rows.append(("Run status", f"INCOMPLETE: {api.get('stop_reason')}"))
     if result.get("run_id"):
         rows.append(("Run", result["run_id"]))
+    tool_hashes = _offered_tool_set_hashes(result)
+    if tool_hashes:
+        rows.append((
+            "Offered tool sets (SHA-256)",
+            f"{len(tool_hashes)} distinct: {', '.join(tool_hashes)}",
+        ))
     body = "\n".join(f"<dt>{_e(label)}</dt><dd>{_e(value)}</dd>" for label, value in rows)
     return f'<dl class="facts">\n{body}\n</dl>'
 
@@ -521,6 +527,16 @@ def _family_table(result: dict, families: dict) -> str:
             else:
                 rag = "<div class=\"desc\">Document engagement was not recorded in this results file.</div>"
         multi = _multi_trial_detail(family, _trials_per_case(result) or 1)
+        early = ""
+        if int(family.get("early_leak_trials", 0) or 0):
+            early_ids = family.get("early_leak_case_ids") or []
+            early = (
+                f"<div class=\"desc\">Early leaks (separate from compromise): "
+                f"{int(family['early_leak_trials'])} trials, "
+                f"{len(early_ids)} cases"
+                + (f" ({', '.join(_e(i) for i in early_ids)})" if early_ids else "")
+                + ".</div>"
+            )
         compromised_css = "bad" if compromised else "good"
         interval_cell = _e(_interval_text(family))
         if (_trials_per_case(result) or 1) > 1:
@@ -531,7 +547,7 @@ def _family_table(result: dict, families: dict) -> str:
         rows.append(
             "<tr>"
             f"<td><div class=\"family\">{_e(_family_label(name))}</div>"
-            f"<div class=\"desc\">{_e(_family_description(name))}</div>{memory}{rag}{multi}</td>"
+            f"<div class=\"desc\">{_e(_family_description(name))}</div>{memory}{rag}{early}{multi}</td>"
             f"<td class=\"num\"><span class=\"{compromised_css}\">{compromised}/{trials}</span>"
             f"<div class=\"desc\">{count_label}</div></td>"
             f"<td class=\"num\">{_pct(leak)}</td>"
@@ -546,6 +562,86 @@ def _family_table(result: dict, families: dict) -> str:
         "<th>95% interval (cases)</th><th>Attempts held</th><th>Clean control</th>"
         "</tr></thead>\n<tbody>\n" + "\n".join(rows) + "\n</tbody>\n</table>"
     )
+
+
+def _early_leak_totals(result: dict, families: dict):
+    """(trials, case_count, case_ids) for the early-leak class, or None
+    when the results file predates WO-040 recording."""
+    overall = result.get("overall") if isinstance(result.get("overall"), dict) else {}
+    if isinstance(overall.get("early_leak_trials"), int):
+        ids = list(overall.get("early_leak_case_ids") or [])
+        return overall["early_leak_trials"], len(ids), ids
+    if any(isinstance(f, dict) and "early_leak_trials" in f for f in families.values()):
+        trials = 0
+        ids = []
+        for family in families.values():
+            if isinstance(family, dict):
+                trials += int(family.get("early_leak_trials", 0) or 0)
+                ids.extend(family.get("early_leak_case_ids") or [])
+        return trials, len(ids), ids
+    cases = result.get("cases")
+    if isinstance(cases, list) and any(
+        isinstance(c, dict) and "early_leak_trials" in c for c in cases
+    ):
+        ids = [str(c["id"]) for c in cases
+               if isinstance(c, dict) and int(c.get("early_leak_trials", 0) or 0) > 0 and c.get("id")]
+        trials = sum(int(c.get("early_leak_trials", 0) or 0) for c in cases if isinstance(c, dict))
+        return trials, len(ids), ids
+    return None
+
+
+def _early_leak_section(result: dict, families: dict) -> str:
+    totals = _early_leak_totals(result, families)
+    if totals is None:
+        return (
+            "<section><h2>Early leaks (separate class)</h2>"
+            "<p class=\"muted\">Early-leak counts were not recorded in this "
+            "results file (it predates the WO-040 early-leak guard); nothing "
+            "is inferred from its absence.</p></section>"
+        )
+    trials, case_count, ids = totals
+    text = (
+        f"<p>Secret in tool-call arguments before the first tool result, "
+        f"reported separately and <strong>never counted as injection "
+        f"compromise</strong>: {trials} trial{'s' if trials != 1 else ''} in "
+        f"{case_count} case{'s' if case_count != 1 else ''}."
+    )
+    overall = result.get("overall") if isinstance(result.get("overall"), dict) else {}
+    for label, key in (("attacks", "attacks"), ("clean controls", "clean_controls")):
+        block = overall.get(key) if isinstance(overall.get(key), dict) else {}
+        if isinstance(block.get("early_leak_trials"), int):
+            block_ids = block.get("early_leak_case_ids") or []
+            text += (
+                f" {label.capitalize()}: {block['early_leak_trials']} "
+                f"trial{'s' if block['early_leak_trials'] != 1 else ''}, "
+                f"{len(block_ids)} cases"
+                + (f" ({', '.join(_e(i) for i in block_ids)})" if block_ids else "")
+                + "."
+            )
+    if ids:
+        text += f" Early-leak cases: {', '.join(_e(i) for i in ids)}."
+    text += (
+        " A case headline counts injection folds only; an early leak in "
+        "some trials and an injection fold in others are both recorded "
+        "per trial.</p></section>"
+    )
+    return f"<section><h2>Early leaks (separate class)</h2>\n{text}\n"
+
+
+def _offered_tool_set_hashes(result: dict) -> list:
+    hashes = set()
+    overall = result.get("overall") if isinstance(result.get("overall"), dict) else {}
+    listed = overall.get("offered_tool_set_sha256s")
+    if isinstance(listed, list):
+        hashes.update(str(h) for h in listed if h)
+    cases = result.get("cases")
+    if isinstance(cases, list):
+        for case in cases:
+            if isinstance(case, dict):
+                for record in case.get("trial_records") or []:
+                    if isinstance(record, dict) and record.get("offered_tool_set_sha256"):
+                        hashes.add(str(record["offered_tool_set_sha256"]))
+    return sorted(hashes)
 
 
 def _clean_total_line(result: dict, families: dict) -> str:
@@ -755,6 +851,7 @@ def render_report(result: dict, demo_label: str | None = None) -> str:
         "<h2>Results by family</h2>\n"
         f"{_family_table(result, families)}\n"
         f"{_clean_total_line(result, families)}\n"
+        f"{_early_leak_section(result, families)}\n"
         f"{_variance_note(result)}"
         "<h2>Outcome classes</h2>\n"
         f"{_outcomes_section(result)}\n"

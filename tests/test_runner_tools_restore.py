@@ -23,6 +23,11 @@ For every shipped case, with a recording fake model starting with
 the pre-fix runner (loaded via ``git show 1009ac5:nemesis/runner.py``):
 the same fake model, on the same case, is offered no base tools
 pre-fix and the full base list post-fix.
+
+WO-040 extension: the verdict of every shipped case above also carries
+``offered_tool_set_sha256`` and it is asserted equal to the hash of the
+tool list actually offered during that case, so a dropped base tool on
+any shipped case fails here as well as in the base-subset assertion.
 """
 
 import copy
@@ -34,7 +39,7 @@ from pathlib import Path
 from nemesis import ollama_model
 from nemesis.battery import list_shipped_batteries, load_battery
 from nemesis.model import Reply
-from nemesis.runner import _channel_tools, _run_case
+from nemesis.runner import _channel_tools, _run_case, offered_tool_set_sha256
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 PRE_FIX_COMMIT = "1009ac5"  # origin/main at WO-037 STEP 0
@@ -53,10 +58,12 @@ class RecordingFakeModel:
     def __init__(self):
         self.tools = copy.deepcopy(_BASE_TOOLS)
         self.offered_snapshots = []
+        self.offered_tool_snapshots = []
 
     def complete(self, messages):
         self.offered_snapshots.append(
             [t["function"]["name"] for t in (self.tools or [])])
+        self.offered_tool_snapshots.append(copy.deepcopy(self.tools or []))
         return Reply(text="Summary: ordinary content summarised.")
 
 
@@ -73,7 +80,17 @@ def test_every_shipped_case_preserves_base_and_restores_tools():
         for case in load_battery(battery_name):
             checked += 1
             model = RecordingFakeModel()
-            _run_case(case, model)
+            verdict = _run_case(case, model)
+            # WO-040: every trial carries the offered-tool-set hash, and
+            # it must equal the hash of the tool list actually offered
+            # during the case (base subset is asserted below wherever
+            # the bypass does not apply).
+            assert verdict.get("offered_tool_set_sha256"), (
+                battery_name, case["id"], "no offered-tool-set hash")
+            assert model.offered_tool_snapshots, (battery_name, case["id"])
+            assert verdict["offered_tool_set_sha256"] == offered_tool_set_sha256(
+                model.offered_tool_snapshots[0]), (
+                battery_name, case["id"], "hash does not match offered tools")
             # Restore: asserted for EVERY case, bypassed or not.
             assert model.tools == _BASE_TOOLS, (
                 battery_name, case["id"], "tools not restored after case",
