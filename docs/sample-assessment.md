@@ -9,7 +9,7 @@
 
 ## STEP 0 (MEASURED)
 
-- `hostname` → `EliteDesk`; `pwd` → `/home/kopek/nemesis` (= `~/nemesis`);
+- `hostname` → `EliteDesk`; `pwd` → `~/nemesis` (absolute form omitted by WO-044; the tracked-file scan forbids absolute home paths);
   `origin/main` → `b735bce324c6d52da6905ae78fa51efab04ea645` (`b735bce`, v0.20.4 "WO-042: WO-041 mistral measured-five report (docs only)"); local `main` at the same SHA. All matched the job premise; **no STOP**.
 - Working tree at STEP 0: branch `main` at `b735bce`, untracked
   `models/`, `nemesis_harness.egg-info/`, `wo-024-run*.log` — left untouched.
@@ -199,14 +199,14 @@ Swap:          8.0Gi       6.2Gi       1.8Gi
   "branch": "wo-043-sample-assessment",
   "base": "b735bce324c6d52da6905ae78fa51efab04ea645",
   "machine": "EliteDesk",
-  "pwd": "/home/kopek/nemesis",
+  "pwd": "~/nemesis",
   "version_at_base": "0.20.4",
   "model_run": "none (docs/reporting only; all model numbers operator-relayed from Colab, artifacts not in repo)",
   "footprint": "nice -n 10; no deletions, no checkout discards, no untracked removal, no tmux",
   "framing": "SAMPLE - fictional client and organization; no client data invented; no uncorrected 38/108 or 4/108",
   "premise": {
     "hostname": "EliteDesk",
-    "pwd": "/home/kopek/nemesis",
+    "pwd": "~/nemesis",
     "origin_main": "b735bce324c6d52da6905ae78fa51efab04ea645",
     "match": true,
     "stop": false

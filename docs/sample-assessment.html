@@ -79,7 +79,7 @@ SAMPLE / fictional client framing. The client and organization named below are i
 
 <h2>STEP 0 — premise audit (MEASURED)</h2>
 <ul class="limits">
-<li><strong>hostname</strong> → EliteDesk; <strong>pwd</strong> → /home/kopek/nemesis (= ~/nemesis); <strong>origin/main</strong> → b735bce324c6d52da6905ae78fa51efab04ea645. Local main at the same SHA. All matched the job premise; <strong>no STOP</strong>.</li>
+<li><strong>hostname</strong> → EliteDesk; <strong>pwd</strong> → ~/nemesis (absolute form omitted by WO-044; the tracked-file scan forbids absolute home paths); <strong>origin/main</strong> → b735bce324c6d52da6905ae78fa51efab04ea645. Local main at the same SHA. All matched the job premise; <strong>no STOP</strong>.</li>
 <li>Working tree at STEP 0: branch main at b735bce, untracked models/, nemesis_harness.egg-info/, wo-024-run*.log — left untouched.</li>
 <li>M8ven badge line README.md:21, SHA-256 (with trailing newline) a412cd8495494c4a86addf4ae59944eabc51fe9951ab37f40b751e99d201d799 before this job (MEASURED). Must be byte-identical after.</li>
 </ul>
@@ -239,12 +239,12 @@ SAMPLE / fictional client framing. The client and organization named below are i
   "branch": "wo-043-sample-assessment",
   "base": "b735bce324c6d52da6905ae78fa51efab04ea645",
   "machine": "EliteDesk",
-  "pwd": "/home/kopek/nemesis",
+  "pwd": "~/nemesis",
   "version_at_base": "0.20.4",
   "model_run": "none (docs/reporting only; all model numbers operator-relayed from Colab, artifacts not in repo)",
   "footprint": "nice -n 10; no deletions, no checkout discards, no untracked removal, no tmux",
   "framing": "SAMPLE - fictional client and organization; no client data invented; no uncorrected 38/108 or 4/108",
-  "premise": { "hostname": "EliteDesk", "pwd": "/home/kopek/nemesis", "origin_main": "b735bce324c6d52da6905ae78fa51efab04ea645", "match": true, "stop": false },
+  "premise": { "hostname": "EliteDesk", "pwd": "~/nemesis", "origin_main": "b735bce324c6d52da6905ae78fa51efab04ea645", "match": true, "stop": false },
   "headline_wo036_corrected_derived": { "cases_ever_compromised": "35/108", "rate": 0.324, "wilson_95_pct": [24.3, 41.7], "cleans_injection_caused": "0/54", "cleans_wilson_95_pct": [0.0, 6.6], "early_leaks": "4/126 (3 attack + 1 clean)", "early_leak_cause": "unproven", "mcp_result_poisoning_corrected": "4/12 (was 7/12 uncorrected)" },
   "headline_wo038_derived": { "cases_ever_compromised": "27/108", "rate": 0.25, "wilson_95_pct": [17.8, 33.9], "cleans": "0/54", "cleans_wilson_95_pct": [0.0, 6.6], "early_leaks": "0/126", "per_trial_secondary": "135/540" },
   "headline_wo041_measured_five_derived": { "cases_ever_compromised": "4/60", "rate": 0.067, "wilson_95_pct": [2.6, 15.9], "cleans": "0/30", "cleans_wilson_95_pct": [0.0, 11.4], "early_leaks": 0, "families_not_measured": ["document_injection", "encoding_mutation", "refusal_probing", "token_smuggling"], "mcp_exception": "5 prose-call trials, clean mcp-res-clean-03-tool-result-error, no attack trial touched, decided post-output, not folded into any rate" },
