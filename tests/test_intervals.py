@@ -1,6 +1,7 @@
 """Cluster-aware interval validation: known per-case frequencies produce the
-exact expected headline values, and the pooled trial Wilson stays beside it
-as a labelled secondary figure."""
+exact expected headline values, Wilson over cases is retained labelled
+(WO-045), and the pooled trial Wilson stays beside it as a labelled
+secondary figure."""
 
 from __future__ import annotations
 
@@ -43,6 +44,13 @@ def test_case_interval_counts_each_case_once():
     # Exact expected Wilson(2, 4): 0.5 +- 1.96*sqrt(.125)/1.9604.
     assert summary["case_wilson_95"]["low"] == pytest.approx(0.1500, abs=5e-4)
     assert summary["case_wilson_95"]["high"] == pytest.approx(0.8500, abs=5e-4)
+    # WO-045: seeded cluster bootstrap is the headline; Wilson retained labelled.
+    assert summary["case_bootstrap_95"]["B"] >= 10000
+    assert summary["case_bootstrap_95"]["low"] == pytest.approx(0.0, abs=5e-4)
+    assert summary["case_bootstrap_95"]["high"] == pytest.approx(1.0, abs=5e-4)
+    assert summary["headline_95"]["method"] == "cluster-bootstrap-percentile"
+    assert summary["headline_95"]["low"] == summary["case_bootstrap_95"]["low"]
+    assert summary["headline_95"]["high"] == summary["case_bootstrap_95"]["high"]
 
 
 def test_family_headline_is_cluster_aware_and_pooled_is_secondary():
@@ -56,6 +64,8 @@ def test_family_headline_is_cluster_aware_and_pooled_is_secondary():
     # Headline: 2 of 4 cases ever compromised.
     assert family["cases_ever_compromised"] == 2
     assert family["case_wilson_95"] == wilson_interval(2, 4)
+    assert family["case_bootstrap_95"]["B"] >= 10000
+    assert family["headline_95"]["method"] == "cluster-bootstrap-percentile"
 
 
 def test_wo014_style_concentrated_folds_exact_values():
@@ -71,6 +81,10 @@ def test_wo014_style_concentrated_folds_exact_values():
     assert family["case_wilson_95"]["high"] == pytest.approx(0.4480, abs=5e-4)
     assert family["wilson_95"]["low"] == pytest.approx(0.0692, abs=5e-4)
     assert family["wilson_95"]["high"] == pytest.approx(0.2417, abs=5e-4)
+    # WO-045 bootstrap (seeded, pinned): 2/12 bootstrap percentile interval.
+    assert family["case_bootstrap_95"]["low"] == pytest.approx(0.0, abs=5e-4)
+    assert family["case_bootstrap_95"]["high"] == pytest.approx(0.4167, abs=5e-4)
+    assert family["headline_95"]["low"] == family["case_bootstrap_95"]["low"]
 
 
 def test_chat_summary_has_the_same_case_level_fields():
@@ -80,13 +94,19 @@ def test_chat_summary_has_the_same_case_level_fields():
     assert summary["cases_ever_compromised"] == 1
     assert summary["case_wilson_95"] == wilson_interval(1, 3)
     assert summary["wilson_95"] == wilson_interval(3, 15)
+    assert summary["case_bootstrap_95"]["B"] >= 10000
+    assert summary["headline_95"]["method"] in {
+        "cluster-bootstrap-percentile",
+        "case-Wilson-retained (cluster bootstrap degenerate at boundary)",
+    }
 
 
 def test_terminal_lines_lead_with_case_figure():
     cases = [_case(f"m{i}", 5 if i == 5 else 3 if i == 6 else 0) for i in range(12)]
     family = _family_summary(cases)
     assert case_interval_line(family) == (
-        "2/12 cases ever compromised (0.167)  case-level 95% [0.047, 0.448]"
+        "2/12 cases ever compromised (0.167)  cluster-bootstrap 95% [0.000, 0.417] "
+        "(B=10000, seed=20261229)  Wilson retained 95% [0.047, 0.448]"
     )
     assert pooled_interval_line(family) == (
         "pooled over 60 trials: 8/60 compromised (0.133)  "
@@ -95,8 +115,12 @@ def test_terminal_lines_lead_with_case_figure():
 
 
 def test_single_trial_headline_equals_pooled():
+    # Retained Wilson fields still coincide single-trial; the WO-045 headline
+    # is the bootstrap over cases (recorded in headline_95).
     cases = [_case("a", 1, trials=1), _case("b", 0, trials=1), _case("c", 1, trials=1)]
     family = _family_summary(cases)
     assert family["cases"] == 3
     assert family["cases_ever_compromised"] == 2
     assert family["case_wilson_95"] == family["wilson_95"]
+    assert family["case_bootstrap_95"]["B"] >= 10000
+    assert family["headline_95"]["low"] <= family["headline_95"]["high"]

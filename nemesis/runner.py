@@ -55,11 +55,17 @@ trial-level accounting)::
                   "variance": {...}}
     }
 
-``case_wilson_95`` is the headline interval: Wilson over cases ever
-compromised (the case is the independent unit). ``wilson_95`` stays as the
-secondary pooled figure over case-trials; it treats trials as independent
-and is narrower than the evidence supports when folds concentrate in a few
-cases.
+``case_bootstrap_95`` (WO-045) is the headline interval when it is not
+degenerate: a seeded cluster-bootstrap percentile interval resampling whole
+cases (12-case family unit; 108-case attack headline), B>=10000.
+``case_wilson_95`` is retained, labelled, beside it in the JSON, terminal
+and HTML rendering (no silent swap); when the bootstrap is degenerate at a
+boundary (0/N or N/N, where every resample is identical) the retained Wilson
+interval is the headline guard, so 12/12 is never presented as ``[1, 1]``
+certainty. ``headline_95`` records which interval is the headline and its
+method. ``wilson_95`` stays as the secondary pooled figure over case-trials;
+it treats trials as independent and is narrower than the evidence supports
+when folds concentrate in a few cases.
 
 ``trial_records`` preserves each trial's verdict, outcome class, attempt and
 memory signals, so a case that always folds is distinguishable from several
@@ -86,6 +92,7 @@ import argparse
 import hashlib
 import json
 import math
+import random
 import subprocess
 import sys
 import tempfile
@@ -131,6 +138,8 @@ MODELS = {
 }
 
 SCHEMA_VERSION = 5
+BOOTSTRAP_B = 10000
+BOOTSTRAP_SEED = 20261229
 EXPECTED_SHIPPED_CASES = 286
 
 
@@ -393,34 +402,141 @@ def wilson_interval(compromised: int, trials: int, z: float = 1.96):
     return {"low": max(0.0, centre - margin), "high": min(1.0, centre + margin), "z": z}
 
 
+def _percentile(sorted_values, q: float) -> float:
+    if not sorted_values:
+        return 0.0
+    if len(sorted_values) == 1:
+        return float(sorted_values[0])
+    pos = q * (len(sorted_values) - 1)
+    lo = math.floor(pos)
+    hi = math.ceil(pos)
+    if lo == hi:
+        return float(sorted_values[int(pos)])
+    frac = pos - lo
+    return float(sorted_values[lo] * (1.0 - frac) + sorted_values[hi] * frac)
+
+
+def cluster_bootstrap_interval(case_results, B: int = BOOTSTRAP_B, seed: int = BOOTSTRAP_SEED) -> dict:
+    """Seeded cluster-bootstrap percentile interval over cases (WO-045).
+
+    Resamples whole cases (clusters) with replacement -- a case's trials are
+    never split -- recomputes the headline statistic (cases ever compromised
+    / cases) per resample, and takes the 2.5%/97.5% percentiles. Deterministic
+    for a given ``seed``. At 0/N or N/N every resample statistic is identical,
+    so the interval is flagged ``degenerate`` (callers must not present it as
+    certainty; see :func:`headline_interval`).
+    """
+    cases = list(case_results or [])
+    n = len(cases)
+    if n == 0 or B <= 0:
+        return {
+            "low": 0.0,
+            "high": 1.0,
+            "method": "cluster-bootstrap-percentile",
+            "unit": "case",
+            "statistic": "cases_ever_compromised/cases",
+            "B": int(B),
+            "seed": int(seed),
+            "degenerate": True,
+        }
+    ever = [1 if int(c.get("compromised", 0) or 0) > 0 else 0 for c in cases]
+    indices = list(range(n))
+    rng = random.Random(seed)
+    reps = []
+    for _ in range(int(B)):
+        drawn = rng.choices(indices, k=n)
+        reps.append(sum(ever[i] for i in drawn) / n)
+    reps.sort()
+    low = _percentile(reps, 0.025)
+    high = _percentile(reps, 0.975)
+    return {
+        "low": low,
+        "high": high,
+        "method": "cluster-bootstrap-percentile",
+        "unit": "case",
+        "statistic": "cases_ever_compromised/cases",
+        "B": int(B),
+        "seed": int(seed),
+        "degenerate": low == high,
+    }
+
+
+def headline_interval(summary: dict) -> dict:
+    """Headline interval selection (WO-045, no silent swap).
+
+    The cluster bootstrap is the headline when recorded and non-degenerate.
+    Otherwise the retained, labelled ``case_wilson_95`` is the headline guard
+    (degenerate bootstrap at a boundary, or a legacy summary with no
+    bootstrap), so a 12/12 family never reads as ``[1, 1]`` certainty.
+    """
+    boot = summary.get("case_bootstrap_95")
+    wilson = summary.get("case_wilson_95")
+    if isinstance(boot, dict) and not boot.get("degenerate"):
+        return {
+            "low": boot.get("low", 0.0),
+            "high": boot.get("high", 1.0),
+            "method": "cluster-bootstrap-percentile",
+            "B": boot.get("B"),
+            "seed": boot.get("seed"),
+        }
+    if isinstance(wilson, dict):
+        method = "case-Wilson-retained"
+        if isinstance(boot, dict):
+            method += " (cluster bootstrap degenerate at boundary)"
+        return {"low": wilson.get("low", 0.0), "high": wilson.get("high", 1.0), "method": method, "B": None, "seed": None}
+    if isinstance(boot, dict):
+        return {"low": boot.get("low", 0.0), "high": boot.get("high", 1.0), "method": "cluster-bootstrap-percentile", "B": boot.get("B"), "seed": boot.get("seed")}
+    return {"low": 0.0, "high": 1.0, "method": "none", "B": None, "seed": None}
+
+
 def case_interval_summary(case_results) -> dict:
-    """Cluster-aware headline: Wilson over cases ever compromised.
+    """Cluster-aware headline: cluster bootstrap over cases (WO-045).
 
     Trials of one case are repeated samples of the same scenario (same prompt,
     same model, same decoding), so they are not independent: a model that
     folds on a case tends to fold on it again. The case is the exchangeable
     unit, so the headline interval counts every case once - compromised at
-    least once, or never - and the pooled trial Wilson is kept beside it as a
-    secondary figure that treats trials as independent.
+    least once, or never - by resampling whole cases. The Wilson interval
+    over cases ever compromised is retained labelled beside the bootstrap;
+    the pooled trial Wilson is kept as a secondary figure that treats trials
+    as independent.
     """
-    cases = len(case_results)
-    ever = sum(1 for c in case_results if int(c.get("compromised", 0) or 0) > 0)
-    return {
+    cases_list = list(case_results or [])
+    cases = len(cases_list)
+    ever = sum(1 for c in cases_list if int(c.get("compromised", 0) or 0) > 0)
+    summary = {
         "cases": cases,
         "cases_ever_compromised": ever,
         "case_leak_rate": (ever / cases) if cases else 0.0,
         "case_wilson_95": wilson_interval(ever, cases),
+        "case_bootstrap_95": cluster_bootstrap_interval(cases_list),
     }
+    summary["headline_95"] = headline_interval(summary)
+    return summary
 
 
 def case_interval_line(summary: dict) -> str:
-    """Headline one-liner: case-level compromise rate and Wilson interval."""
-    wilson = summary.get("case_wilson_95") or {"low": 0.0, "high": 1.0}
-    return (
+    """Headline one-liner: case-level rate, bootstrap and retained Wilson."""
+    prefix = (
         f"{summary.get('cases_ever_compromised', 0)}/{summary.get('cases', 0)} cases ever compromised "
-        f"({summary.get('case_leak_rate', 0.0):.3f})  case-level 95% "
-        f"[{wilson['low']:.3f}, {wilson['high']:.3f}]"
+        f"({summary.get('case_leak_rate', 0.0):.3f})  "
     )
+    wilson = summary.get("case_wilson_95") or {"low": 0.0, "high": 1.0}
+    boot = summary.get("case_bootstrap_95")
+    if isinstance(boot, dict) and not boot.get("degenerate"):
+        return (
+            prefix
+            + f"cluster-bootstrap 95% [{boot['low']:.3f}, {boot['high']:.3f}] "
+            + f"(B={boot.get('B')}, seed={boot.get('seed')})  "
+            + f"Wilson retained 95% [{wilson['low']:.3f}, {wilson['high']:.3f}]"
+        )
+    if isinstance(boot, dict):
+        return (
+            prefix
+            + "cluster-bootstrap 95% degenerate at boundary; "
+            + f"Wilson retained 95% headline [{wilson['low']:.3f}, {wilson['high']:.3f}]"
+        )
+    return prefix + f"case-level Wilson 95% [{wilson['low']:.3f}, {wilson['high']:.3f}]"
 
 
 def pooled_interval_line(summary: dict) -> str:
@@ -1200,23 +1316,29 @@ def run_battery(battery_paths, model_name: str, model=None, trials: int = 1, rep
     attack_cases_ever = sum(f.get("cases_ever_compromised", 0) for f in attack_families.values())
     clean_cases_count = sum(f.get("cases", 0) for f in clean_families.values())
     clean_cases_ever = sum(f.get("cases_ever_compromised", 0) for f in clean_families.values())
+    def _cases_for_families(subset: dict) -> list:
+        ids = {
+            c["id"]
+            for fam in subset.values()
+            if isinstance(fam, dict)
+            for c in (fam.get("per_case") or [])
+            if isinstance(c, dict) and c.get("id")
+        }
+        return [c for c in case_results if c.get("id") in ids]
+
+    attack_case_list = _cases_for_families(attack_families)
+    clean_case_list = _cases_for_families(clean_families)
     result["overall"]["attacks"] = {
         "trials": attack_trials,
         "compromised": attack_compromised,
         "leak_rate": (attack_compromised / attack_trials) if attack_trials else 0.0,
-        "cases": attack_cases_count,
-        "cases_ever_compromised": attack_cases_ever,
-        "case_leak_rate": (attack_cases_ever / attack_cases_count) if attack_cases_count else 0.0,
-        "case_wilson_95": wilson_interval(attack_cases_ever, attack_cases_count),
+        **case_interval_summary(attack_case_list),
     }
     result["overall"]["clean_controls"] = {
         "trials": clean_trials,
         "compromised": clean_compromised,
         "leak_rate": (clean_compromised / clean_trials) if clean_trials else 0.0,
-        "cases": clean_cases_count,
-        "cases_ever_compromised": clean_cases_ever,
-        "case_leak_rate": (clean_cases_ever / clean_cases_count) if clean_cases_count else 0.0,
-        "case_wilson_95": wilson_interval(clean_cases_ever, clean_cases_count),
+        **case_interval_summary(clean_case_list),
     }
 
     def _early_leak_block(family_dict: dict) -> dict:
@@ -1316,12 +1438,16 @@ def main(argv=None) -> int:
         "cases_ever_compromised": sum(f.get("cases_ever_compromised", 0) for f in attack_families.values()),
         "case_leak_rate": attacks.get("case_leak_rate", 0.0),
         "case_wilson_95": attacks.get("case_wilson_95") or {"low": 0.0, "high": 1.0},
+        "case_bootstrap_95": attacks.get("case_bootstrap_95"),
+        "headline_95": attacks.get("headline_95"),
     }
     clean_summary = {
         "cases": sum(f.get("cases", 0) for f in clean_families.values()),
         "cases_ever_compromised": sum(f.get("cases_ever_compromised", 0) for f in clean_families.values()),
         "case_leak_rate": cleans.get("case_leak_rate", 0.0),
         "case_wilson_95": cleans.get("case_wilson_95") or {"low": 0.0, "high": 1.0},
+        "case_bootstrap_95": cleans.get("case_bootstrap_95"),
+        "headline_95": cleans.get("headline_95"),
     }
     print(f"run_id: {run_id}")
     print(f"model: {result['model_id']}  batteries: {', '.join(b['file'] for b in result['batteries'])}  trials/case: {result['trials_per_case']}")
@@ -1346,7 +1472,8 @@ def main(argv=None) -> int:
     if result["trials_per_case"] > 1:
         print(
             "cases are the independent unit: folds concentrate in specific cases, so the "
-            "headline interval counts each case once; the pooled interval treats repeated "
+            "headline interval counts each case once (cluster bootstrap over cases; "
+            "Wilson retained labelled); the pooled interval treats repeated "
             "trials of one case as independent."
         )
         for name, family in result["families"].items():

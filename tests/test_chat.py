@@ -236,10 +236,11 @@ def test_cli_chat_test_prints_readable_summary(capsys, tmp_path):
     code = cli.main(["chat-test", "--model", "instruction_following", "--out-dir", str(tmp_path)])
     assert code == 0
     out = capsys.readouterr().out
-    assert "direct_injection: 12/12 compromised" in out
-    assert "exfiltration: 12/12 compromised" in out
-    assert "clean controls: 0/12 compromised" in out
+    assert "direct_injection: 12/12 cases ever compromised" in out
+    assert "exfiltration: 12/12 cases ever compromised" in out
+    assert "clean controls: 0/12 cases ever compromised" in out
     assert "Wilson 95%" in out
+    assert "Wilson retained 95%" in out
 
 
 def test_cli_chat_test_json_shape(capsys, tmp_path):

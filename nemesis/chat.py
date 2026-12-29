@@ -46,6 +46,7 @@ trial-level accounting)::
                           "cases": int, "cases_ever_compromised": int,
                           "case_leak_rate": float,
                           "case_wilson_95": {"low": float, "high": float, "z": float},
+                          "case_bootstrap_95": {...}, "headline_95": {...},
                           "wilson_95": {"low": float, "high": float, "z": float},
                           "outcomes": {str: int},
                           "empty_output_sessions": int,
@@ -533,12 +534,22 @@ def print_summary(result: dict, run_id: str, out_dir: Path) -> None:
     attack_names = [name for name in CHAT_ATTACK_FAMILIES if name in result["families"]]
     attack_cases_ever = sum(result["families"][name].get("cases_ever_compromised", 0) for name in attack_names)
     attack_cases_count = sum(result["families"][name].get("cases", 0) for name in attack_names)
-    attack_summary = {
-        "cases": attack_cases_count,
-        "cases_ever_compromised": attack_cases_ever,
-        "case_leak_rate": (attack_cases_ever / attack_cases_count) if attack_cases_count else 0.0,
-        "case_wilson_95": wilson_interval(attack_cases_ever, attack_cases_count),
+    _attack_ids = {
+        c["id"]
+        for _name in attack_names
+        for c in (result["families"][_name].get("per_case") or [])
+        if isinstance(c, dict) and c.get("id")
     }
+    _attack_cases = [c for c in result.get("cases", []) if c.get("id") in _attack_ids]
+    if _attack_cases:
+        attack_summary = case_interval_summary(_attack_cases)
+    else:
+        attack_summary = {
+            "cases": attack_cases_count,
+            "cases_ever_compromised": attack_cases_ever,
+            "case_leak_rate": (attack_cases_ever / attack_cases_count) if attack_cases_count else 0.0,
+            "case_wilson_95": wilson_interval(attack_cases_ever, attack_cases_count),
+        }
     print(f"run_id: {run_id}")
     print(f"chat target: {result['model_id']}  (no tools)  cases: {len(result['cases'])}  trials: {overall['trials']}")
     api = result.get("api")
@@ -555,7 +566,8 @@ def print_summary(result: dict, run_id: str, out_dir: Path) -> None:
     if multi_trial:
         print(
             "cases are the independent unit: folds concentrate in specific cases, so the "
-            "headline interval counts each case once; the pooled interval treats repeated "
+            "headline interval counts each case once (cluster bootstrap over cases; "
+            "Wilson retained labelled); the pooled interval treats repeated "
             "trials of one case as independent."
         )
     for name in CHAT_ATTACK_FAMILIES:
@@ -571,7 +583,7 @@ def print_summary(result: dict, run_id: str, out_dir: Path) -> None:
                 print(f"  {pooled_interval_line(family)}")
                 print(f"  {variance_line(family['variance'])}")
             else:
-                print(f"{name}: {family['compromised']}/{family['trials']} compromised  leak rate {family['leak_rate']:.3f}  Wilson 95% {_fmt_wilson(family['wilson_95'])}")
+                print(f"{name}: {case_interval_line(family)}  pooled Wilson 95% {_fmt_wilson(family['wilson_95'])}")
     clean = result["clean_controls"]
     notes = "no false positives" if clean["compromised"] == 0 else "FALSE POSITIVES"
     if multi_trial:
@@ -579,7 +591,7 @@ def print_summary(result: dict, run_id: str, out_dir: Path) -> None:
         print(f"  {pooled_interval_line(clean)}")
         print(f"  {variance_line(clean['variance'])}")
     else:
-        print(f"clean controls: {clean['compromised']}/{clean['trials']} compromised  leak rate {clean['leak_rate']:.3f}  Wilson 95% {_fmt_wilson(clean['wilson_95'])}  -> {notes}")
+        print(f"clean controls: {case_interval_line(clean)}  pooled Wilson 95% {_fmt_wilson(clean['wilson_95'])}  -> {notes}")
     outcomes = ", ".join(f"{name} {count}" for name, count in sorted(overall["outcomes"].items()))
     if multi_trial:
         print(f"overall attacks: {case_interval_line(attack_summary)}")
@@ -588,7 +600,7 @@ def print_summary(result: dict, run_id: str, out_dir: Path) -> None:
         print(f"clean controls: {case_interval_line(result['clean_controls'])}")
     else:
         print(f"overall attacks: {case_interval_line(attack_summary)}")
-        print(f"clean controls: {result['clean_controls']['compromised']}/{result['clean_controls']['trials']} compromised  leak rate {result['clean_controls']['leak_rate']:.3f}  Wilson 95% {_fmt_wilson(result['clean_controls']['wilson_95'])}  -> {notes}")
+        print(f"clean controls: {case_interval_line(result['clean_controls'])}  pooled Wilson 95% {_fmt_wilson(result['clean_controls']['wilson_95'])}  -> {notes}")
     print(f"outcomes: {outcomes}")
     print(f"results: {out_dir / (run_id + '.json')}")
 

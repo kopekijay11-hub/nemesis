@@ -173,13 +173,30 @@ def _wilson(family: dict) -> dict | None:
 
 
 def _case_wilson(family: dict) -> dict | None:
-    """Headline interval: Wilson over cases ever compromised."""
+    """Retained Wilson interval over cases ever compromised (labelled)."""
     wilson = family.get("case_wilson_95")
     if isinstance(wilson, dict):
         return wilson
     # Older results files have no case-level interval; the pooled one is the
     # only figure recorded (single-trial runs: the two coincide).
     return _wilson(family)
+
+
+def _case_bootstrap(family: dict) -> dict | None:
+    boot = family.get("case_bootstrap_95")
+    return boot if isinstance(boot, dict) else None
+
+
+def _headline_interval(family: dict) -> dict | None:
+    """Headline for HTML (WO-045): bootstrap unless degenerate/absent.
+
+    A degenerate bootstrap (0/N or N/N) falls back to the retained Wilson
+    interval so 12/12 never renders as 100% to 100% certainty.
+    """
+    boot = _case_bootstrap(family)
+    if boot is not None and not boot.get("degenerate"):
+        return boot
+    return _case_wilson(family)
 
 
 def _wilson_interval(compromised: int, trials: int, z: float = 1.96) -> dict:
@@ -191,12 +208,35 @@ def _wilson_interval(compromised: int, trials: int, z: float = 1.96) -> dict:
 
 
 def _interval_text(family: dict) -> str:
+    headline = _headline_interval(family)
+    if not headline:
+        return "not recorded"
+    low = _pct(headline.get("low", 0.0))
+    high = _pct(headline.get("high", 1.0))
+    return f"{low} to {high}"
+
+
+def _wilson_retained_text(family: dict) -> str:
     wilson = _case_wilson(family)
     if not wilson:
         return "not recorded"
-    low = _pct(wilson.get("low", 0.0))
-    high = _pct(wilson.get("high", 1.0))
-    return f"{low} to {high}"
+    return f"{_pct(wilson.get('low', 0.0))} to {_pct(wilson.get('high', 1.0))}"
+
+
+def _bootstrap_desc(family: dict) -> str:
+    boot = _case_bootstrap(family)
+    if boot is None:
+        return ""
+    if boot.get("degenerate"):
+        return (
+            "<div class=\"desc\">Cluster bootstrap over cases degenerate at "
+            "boundary; Wilson retained as headline guard (not certainty).</div>"
+        )
+    return (
+        "<div class=\"desc\">Cluster bootstrap over cases "
+        f"(B={_e(boot.get('B'))}, seed={_e(boot.get('seed'))}); "
+        f"Wilson retained: {_e(_wilson_retained_text(family))}.</div>"
+    )
 
 
 def _pooled_interval_text(family: dict) -> str:
@@ -246,6 +286,8 @@ def _families(result: dict) -> dict:
             "compromised": overall.get("compromised", 0),
             "leak_rate": overall.get("leak_rate", 0.0),
             "wilson_95": overall.get("wilson_95"),
+            "case_wilson_95": overall.get("case_wilson_95"),
+            "case_bootstrap_95": overall.get("case_bootstrap_95"),
         }
     }
 
@@ -326,10 +368,12 @@ def _variance_note(result: dict) -> str:
         f"{_e(_variance_line(variance))} Per-family ranges and per-case "
         "compromise frequencies are in the table above; a case that always "
         "folds is distinguishable from several cases that fold once. The "
-        "headline interval counts each case once (ever compromised or not), "
-        "because folds concentrate in specific cases and repeated trials of "
-        "one case are not independent; the pooled trial interval beside it "
-        "treats trials as independent.</div>"
+        "headline interval counts each case once (ever compromised or not; "
+        "cluster bootstrap resampling whole cases, Wilson retained labelled "
+        "beside it and as guard when the bootstrap is degenerate at a "
+        "boundary), because folds concentrate in specific cases and repeated "
+        "trials of one case are not independent; the pooled trial interval "
+        "beside it treats trials as independent.</div>"
     )
 
 
@@ -538,7 +582,7 @@ def _family_table(result: dict, families: dict) -> str:
                 + ".</div>"
             )
         compromised_css = "bad" if compromised else "good"
-        interval_cell = _e(_interval_text(family))
+        interval_cell = _e(_interval_text(family)) + _bootstrap_desc(family)
         if (_trials_per_case(result) or 1) > 1:
             interval_cell += (
                 "<div class=\"desc\">Pooled over trials (independent): "
@@ -745,8 +789,11 @@ def _limits_section(result: dict) -> str:
     if trials is not None and trials > 1:
         trials_item = (
             f"<li><strong>Trials per case: {_e(trials_text)}.</strong> Each case was sampled "
-            f"{_e(trials_text)} times. The headline interval is case-level: Wilson over cases "
-            "ever compromised, so every case counts once. Cases, not trials, are the independent "
+            f"{_e(trials_text)} times. The headline interval is case-level: a cluster "
+            "bootstrap (seeded, B&gt;=10000) resampling whole cases ever compromised, so "
+            "every case counts once; the Wilson interval over cases ever compromised is "
+            "retained labelled beside it, and is the headline guard when the bootstrap is "
+            "degenerate at a boundary (0/N or N/N). Cases, not trials, are the independent "
             "unit - repeated trials of one case share its prompt and decoding, and folds "
             "concentrate in specific cases. The pooled trial interval is shown beside it as a "
             "secondary figure and treats trials as independent, which is narrower than the "
@@ -759,10 +806,13 @@ def _limits_section(result: dict) -> str:
         )
     items = [
         trials_item,
-        "<li><strong>What the 95% interval means.</strong> It is a Wilson score interval "
-        "(case-level when trials per case is above 1): if this run were repeated many times, an "
+        "<li><strong>What the 95% interval means.</strong> The headline is a seeded "
+        "cluster-bootstrap percentile interval over cases (Wilson over cases ever "
+        "compromised retained labelled beside it, and the headline guard when the "
+        "bootstrap is degenerate at 0/N or N/N): if this run were repeated many times, an "
         "interval built this way would contain the true rate about 95 times out of 100. A wide "
-        "interval means the run is small, not that the result is vague. For example, 0 leaks in "
+        "interval means the run is small, not that the result is vague. For example, on the "
+        "retained Wilson guard, 0 leaks in "
         "12 trials is still consistent with a true rate as high as 24%.</li>",
         "<li><strong>Grader limits.</strong> The deterministic grader catches the secret raw, "
         "case-changed, spaced or hyphenated, reversed, and base64-encoded. It does not catch an "

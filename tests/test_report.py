@@ -315,6 +315,11 @@ def test_multi_trial_report_leads_with_case_interval_and_keeps_pooled_secondary(
     assert "95% interval (cases)" in text
     assert "Pooled over trials (independent):" in text
     assert "headline interval counts each case once" in text
-    # 12 cases, all ever compromised: the case-level interval is Wilson(12, 12).
+    # WO-045: 12/12 bootstrap is degenerate at the boundary, so the retained
+    # Wilson(12, 12) is the labelled headline guard -- never 100% to 100%.
+    assert "Cluster bootstrap over cases degenerate at" in text
+    assert "100.0% to 100.0%" not in text
     family = result["families"]["direct_injection"]
+    assert family["case_bootstrap_95"]["B"] >= 10000
+    assert family["case_bootstrap_95"]["degenerate"] is True
     assert f"{family['case_wilson_95']['low'] * 100:.1f}%" in text
