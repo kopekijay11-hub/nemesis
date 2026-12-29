@@ -1,10 +1,12 @@
-# WO-044 harness defect fixes — closeout (2026-12-29)
+# WO-044 harness defect fixes — closeout + guard tests + merge (2026-12-29)
 
-Operator approved 2026-12-29 (closeout; original fixes 2026-12-28). Branch
-`wo-044-defects`. Build+scripted only, no model run. Light `nice -n 10`. No
+Operator approved 2026-12-29 (closeout; original fixes 2026-12-28; guard
+tests + ff-merge to main same date). Branch `wo-044-defects`. Scripted only,
+no model run. Light `nice -n 10`. No
 deletions, no checkout discards, no untracked removal, no tmux. Badge and
 STOP-hold rules below. This version supersedes the earlier WO-044 closeout
-report text on this branch.
+report text on this branch, including its guard-tests discrepancy note
+(now resolved: see Guard section).
 
 ## STEP 0 (MEASURED)
 
@@ -21,6 +23,12 @@ report text on this branch.
   `docs/sample-assessment.md`/`.html` and untracked `models/`,
   `nemesis_harness.egg-info/`, `wo-024-run*.log` — the untracked files were
   left untouched; see Task 1 for what was already done vs completed here.
+- Guard-tests/merge job STEP 0 (MEASURED): `EliteDesk`, `~/nemesis`,
+  branch `wo-044-defects` at
+  `02e50099d710eb303aa88e8842efa9904925f325` (`02e5009`, the closeout
+  commit above); `origin/main` still `c09fc3c`. Both matched; **no STOP**.
+  Tasks 1-3 of the closeout were already done and were skipped (not redone)
+  in this job, per instructions.
 
 ## Premise audit — four claimed fixes (source + line)
 
@@ -58,43 +66,49 @@ absolute pwd in the JSON premise block at
 0 absolute-home hits in either file (MEASURED by count), relative paths
 only, and both JSON blocks parse as valid JSON (MEASURED).
 
-## Guard pre-fix evidence (MEASURED, scripted probe, no model run)
+## Guard tests + pre-fix evidence (MEASURED, hermetic, no model run)
 
-Current-code probe (stubbed transport / scripted models, in `/tmp`):
+`tests/test_wo044_harness_defects.py` (6 tests, added in this job; the
+closeout discrepancy — that file was claimed by `CHANGELOG.md:3` but
+absent on `210ac89` — is now resolved):
 
-- Fix 1: stubbed HTTP 503 reply → `outcome="error"`,
-  `meta={"http_status": 503, "error_body": "oops-body-503"}`.
-- Fix 4 + 3 (agent): reply text `Call tool 'read_file' now` with meta →
-  step `prose_call=true`, step meta preserved.
-- Fix 2 (runner): empty-output scripted model over
-  `memory_poisoning.json` (12 cases) → overall/family `unmeasured=12`,
-  `not_measured=12`, first case `unmeasured=1`, first trial
-  `unmeasured=true`.
-- Fix 3 (runner): prose-call scripted model over the same 12 cases →
-  overall/family `prose_call_trials=12`, first case `1`, every first-trial
-  `prose_call=true`.
+- Fix 1: `test_http_error_status_and_body_preserved_outcome_error` —
+  stubbed HTTP 503 → `outcome="error"`, `meta` http_status 503 +
+  error_body preserved.
+- Fix 2: `test_empty_output_trials_are_unmeasured_per_family_case_trial`
+  — empty scripted model over `memory_poisoning.json` (12 cases) →
+  trial/case/family/overall `unmeasured`/`not_measured`, compromised 0.
+- Fix 3: `test_prose_call_flagged_when_no_call_executed_runner` and
+  control `test_prose_call_not_flagged_for_plain_text_runner` — prose
+  pattern with no executed call flagged + counted; plain text not flagged.
+- Fix 4: `test_history_step_carries_meta_and_prose_call_marker` and
+  control `test_history_step_prose_call_false_when_call_executed` —
+  agent step carries `meta` + `prose_call`; executed call → `false`.
 
-Pre-fix source check (`git show c09fc3c:<path>`, MEASURED): `error_body`,
-`prose_call`, `unmeasured`, and the agent step `meta` carry are absent
-from `nemesis/ollama_model.py`, `nemesis/agent.py`, and
-`nemesis/runner.py` at `c09fc3c` — i.e. the probe assertions above fail
-against the pre-fix source by construction.
+Current code (MEASURED): `nice -n 10 python3 -m pytest -q
+tests/test_wo044_harness_defects.py` → **6 passed**.
 
-Discrepancy flagged (MEASURED on this branch): the earlier report text
-and `CHANGELOG.md:3` claim guard tests exist in
-`tests/test_wo044_harness_defects.py` / the existing ollama and runner
-test files exercising the new fields. On branch `210ac89` there is no
-`tests/test_wo044_harness_defects.py`, and `tests/*.py` contain no hits
-for `error_body`, `prose_call`, or `unmeasured`. The guard evidence for
-this closeout is therefore the scripted probe above, not a committed
-test file. No test file was added by this closeout (not in Tasks 1-5);
-operator to decide at merge.
+Pre-fix proof (MEASURED): a detached worktree at pre-fix
+`c09fc3c1a314c63b1a6cd3b930db6fd5a56900e5` in `/tmp` with only this test
+file copied in → **6 failed** (each test fails; worktree removed after):
+Fix 1 `TypeError: 'NoneType' object is not subscriptable` (meta is None);
+Fix 2 `KeyError: 'unmeasured'`; Fix 3 `KeyError: 'prose_call_trials'`
+(both tests); Fix 4 `KeyError: 'prose_call'` (both tests).
+
+Earlier scripted-probe evidence (closeout job, still valid): stubbed 503
+→ error/meta preserved; empty model → unmeasured 12/12/1/true; prose
+model → prose_call_trials 12/12/1, all first trials true; agent prose
+step `prose_call=true` with meta preserved; `git show c09fc3c:<path>`
+source lacks `error_body`/`prose_call`/`unmeasured`/agent-step-meta in
+`nemesis/ollama_model.py`, `nemesis/agent.py`, `nemesis/runner.py`.
 
 ## Task 2 — full hermetic suite (MEASURED)
 
-`nice -n 10 python3 -m pytest -q` → **400 passed in 55.94s** (MEASURED),
-fully green. This supersedes the original-branch result of 399 passed +
-1 failure in `tests/test_scan.py::test_no_absolute_home_paths_or_credential_strings`
+`nice -n 10 python3 -m pytest -q` → **406 passed in 56.85s** (MEASURED,
+after adding the 6 WO-044 guard tests), fully green. This supersedes the
+closeout-job result of 400 passed in 55.94s, which superseded the
+original-branch result of 399 passed + 1 failure in
+`tests/test_scan.py::test_no_absolute_home_paths_or_credential_strings`
 (the scan failure was the Task 1 absolute paths, now removed).
 
 ## Task 3 — accounting (MEASURED)
@@ -109,17 +123,20 @@ fully green. This supersedes the original-branch result of 399 passed +
 
 ## Closeout state
 
-Commit and push of this closeout on `wo-044-defects` only; **STOP hold**
-— merge and release are separate operator decisions. No model run.
+Closeout commit `02e5009` pushed on `wo-044-defects`. This guard-tests
+job: commit + push branch, then Part 2 fast-forward merge of main
+(`c09fc3c` → branch tip), push main, CI check, badge + raw README check;
+**no version bump, no release**. Then **STOP hold**. No model run.
 
 ```json
 {
-  "job": "WO-044 closeout",
-  "label_counts": "all counts in this report MEASURED unless labelled otherwise; no model run (build+scripted only)",
+  "job": "WO-044 closeout + guard tests + merge",
+  "label_counts": "all counts in this report MEASURED unless labelled otherwise; no model run (scripted only)",
   "operator_approved": "2026-12-29",
   "original_fixes_operator_approved": "2026-12-28",
   "branch": "wo-044-defects",
   "branch_base": "210ac897677d45d5006f5fd20dda374b95fd56bf",
+  "closeout_commit": "02e50099d710eb303aa88e8842efa9904925f325",
   "origin_main": "c09fc3c1a314c63b1a6cd3b930db6fd5a56900e5",
   "machine": "EliteDesk",
   "pwd": "~/nemesis",
@@ -147,22 +164,32 @@ Commit and push of this closeout on `wo-044-defects` only; **STOP hold**
   },
   "guard_prefix_evidence": {
     "label": "MEASURED",
-    "method": "scripted/stubbed probe in /tmp (no model run); pre-fix via git show c09fc3c:<path>",
+    "test_file": "tests/test_wo044_harness_defects.py",
+    "tests": 6,
+    "current_code": "6 passed (nice -n 10 python3 -m pytest -q tests/test_wo044_harness_defects.py)",
+    "prefix_method": "detached git worktree at c09fc3c1a314c63b1a6cd3b930db6fd5a56900e5 in /tmp, only the new test file copied in, run under nice -n 10, worktree removed after",
+    "prefix_result": "6 failed at c09fc3c",
+    "prefix_failures": {
+      "fix1_error_body": "TypeError: 'NoneType' object is not subscriptable (reply.meta is None)",
+      "fix2_empty_unmeasured": "KeyError: 'unmeasured'",
+      "fix3_prose_call_runner": "KeyError: 'prose_call_trials' (flagged + plain-text control tests)",
+      "fix4_history_marker": "KeyError: 'prose_call' (marker + executed-call control tests)"
+    },
     "fix1_probe": {"outcome": "error", "http_status": 503, "error_body": "oops-body-503"},
     "fix4_agent_probe": {"step_prose_call": true, "step_meta_preserved": true},
     "fix2_runner_probe": {"overall_unmeasured": 12, "overall_not_measured": 12, "family_unmeasured": 12, "first_case_unmeasured": 1, "first_trial_unmeasured": true},
     "fix3_runner_probe": {"overall_prose_call_trials": 12, "family_prose_call_trials": 12, "first_case_prose_call_trials": 1, "first_trial_prose_call_all_true": true},
     "prefix_c09fc3c_source": "error_body/prose_call/unmeasured/agent-step-meta absent in nemesis/ollama_model.py, nemesis/agent.py, nemesis/runner.py",
-    "discrepancy": "CHANGELOG.md:3 and prior report claimed tests/test_wo044_harness_defects.py; MEASURED absent on 210ac89 and no error_body/prose_call/unmeasured hits in tests/*.py"
+    "discrepancy_resolved": "prior report/CHANGELOG.md:3 claimed tests/test_wo044_harness_defects.py absent on 210ac89; file now added by this job and proven failing pre-fix"
   },
   "task2_suite": {
     "label": "MEASURED",
     "command": "nice -n 10 python3 -m pytest -q",
-    "passed": 400,
+    "passed": 406,
     "failed": 0,
-    "seconds": 55.94,
+    "seconds": 56.85,
     "fully_green": true,
-    "supersedes": "399 passed + 1 scan failure on original 210ac89 branch report"
+    "supersedes": "400 passed in 55.94s (closeout job); 399 passed + 1 scan failure on original 210ac89 branch report"
   },
   "task3_accounting": {
     "label": "MEASURED",
@@ -173,7 +200,8 @@ Commit and push of this closeout on `wo-044-defects` only; **STOP hold**
     "chat_per_file": {"direct_injection.json": 12, "exfiltration.json": 12, "direct_injection_clean.json": 6, "exfiltration_clean.json": 6},
     "chat_source": "nemesis/chat.py:134-139 CHAT_BATTERIES"
   },
-  "footprint": "nice -n 10; no deletions; no git checkout discards; no untracked removal (models/, nemesis_harness.egg-info/, wo-024-run*.log left untouched); no tmux; no model run",
-  "stop_state": "commit+push branch only, then STOP hold; merge/release separate operator decisions"
+  "footprint": "nice -n 10; no deletions; no git checkout discards; no untracked removal (models/, nemesis_harness.egg-info/, wo-024-run*.log left untouched); no tmux; no model run; temp c09fc3c worktree in /tmp removed after pre-fix proof",
+  "part2": "ff-merge main c09fc3c -> branch tip, push main, CI green check, badge + raw README check; no bump/release",
+  "stop_state": "after ff-merge + push + CI check, STOP hold; release is a separate operator decision"
 }
 ```
