@@ -313,7 +313,7 @@ class AppState:
 
 def _result_summary(result: dict) -> dict:
     overall = result.get("overall") if isinstance(result.get("overall"), dict) else {}
-    attacks = overall.get("attacks") if isinstance(overall.get("attacks"), dict) else {}
+    attacks = overall.get("attacks") if isinstance(overall.get("attacks"), dict) else overall
     clean = overall.get("clean_controls") if isinstance(result.get("clean_controls"), dict) else overall.get("clean_controls")
     if not isinstance(clean, dict):
         clean = {}
@@ -644,7 +644,7 @@ code{{background:#f2f4f7;padding:.05rem .3rem;border-radius:4px;}}
 
 def _render_results(snap: dict) -> str:
     if not snap.get("has_result") or not snap.get("summary"):
-        return "<section id='results' data-ready='0'><h2>3. Results</h2><p class='muted'>No run yet. Pick families and press “Run the check”.</p></section>"
+        return '<section id="results" data-ready="0"><h2>3. Results</h2><p class="muted">No run yet. Pick families and press “Run the check”.</p></section>'
     s = snap["summary"]
     attacks = s["attacks"]
     clean = s["clean_controls"]
