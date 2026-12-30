@@ -18,13 +18,17 @@ from __future__ import annotations
 import sys
 
 from .chat import main as _chat_main
+from .app import main as _app_main
 from .demo import main as _demo_main
 from .mcp_lock import main as _mcp_lock_main
 from .report import main as _report_main
 from .scan import main as _scan_main
 from .runner import main as _runner_main
 
-_USAGE = """usage: nemesis <demo|run|chat-test|report|pin|verify|scan> [options]
+_USAGE = """usage: nemesis <demo|app|run|chat-test|report|pin|verify|scan> [options]
+
+Launch the local plain-English web front door (localhost only; no network):
+  nemesis app [--host 127.0.0.1] [--port 8765] [--open]
 
 Run the no-model, no-network demo (vulnerable and hardened stubs, controls,
 HTML report):
@@ -73,6 +77,8 @@ def main(argv=None) -> int:
     rest = argv[1:]
     if command == "demo":
         return _demo_main(rest)
+    if command == "app":
+        return _app_main(rest)
     if command == "run":
         return _runner_main(rest)
     if command == "chat-test":
