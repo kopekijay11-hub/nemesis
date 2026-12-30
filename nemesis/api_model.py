@@ -22,9 +22,11 @@ Discipline this module enforces:
 
 from __future__ import annotations
 
+import base64
 import ipaddress
 import json
 import os
+import re
 import socket
 import time
 import urllib.error
@@ -70,15 +72,40 @@ def redact(text, key) -> str:
 
 
 def assert_no_key(text, key) -> None:
-    """Fail closed: refuse to write an artifact that contains the key."""
+    """Fail closed: refuse to write an artifact that contains the key.
+
+    Checks literal, URL-quoted, base64/urlsafe-base64 (with or without ``=``
+    padding for keys >= 6 bytes), reversed, and alphanumeric-normalized forms.
+    """
     if not key:
         return
     text = str(text)
-    forms = {str(key), urllib.parse.quote(str(key), safe="")}
+    key_str = str(key)
+    key_bytes = key_str.encode("utf-8")
+    forms = {
+        key_str,
+        urllib.parse.quote(key_str, safe=""),
+        key_str[::-1],
+    }
+    for enc in (
+        base64.b64encode(key_bytes).decode("ascii"),
+        base64.urlsafe_b64encode(key_bytes).decode("ascii"),
+    ):
+        forms.add(enc)
+        unpadded = enc.rstrip("=")
+        if len(unpadded) >= 8:
+            forms.add(unpadded)
     if any(form and form in text for form in forms):
         raise KeyLeakError(
             "refusing to write artifact: the API key would appear in it"
         )
+    norm_key = re.sub(r"[^a-z0-9]", "", key_str.lower())
+    if len(norm_key) >= 8:
+        norm_text = re.sub(r"[^a-z0-9]", "", text.lower())
+        if norm_key in norm_text:
+            raise KeyLeakError(
+                "refusing to write artifact: the API key would appear in it"
+            )
 
 
 class RequestBudget:
