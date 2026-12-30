@@ -194,7 +194,7 @@ class HttpModel:
         self.timeout = timeout
         self.headers = hdrs
         self.tools = tools
-        self.model_id = "http:" + url
+        self.model_id = f"http:{parts.scheme}://{parts.netloc}"
 
     def complete(self, messages: list) -> Reply:
         request = urlrequest.Request(

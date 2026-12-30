@@ -247,3 +247,10 @@ def test_http_rejects_non_loopback_http_with_authorization():
     assert HttpModel("http://127.0.0.1:8080/respond", headers={"Authorization": "Bearer secret"}).endpoint_type == "http"
     assert HttpModel("https://example.com/respond", headers={"Authorization": "Bearer secret"}).endpoint_type == "http"
     assert HttpModel("http://example.com/respond").endpoint_type == "http"
+
+
+def test_http_model_id_omits_path_and_query():
+    model = HttpModel("https://api.example.com:8443/v1/respond?token=leak")
+    assert "/v1/respond" not in model.model_id
+    assert "token=leak" not in model.model_id
+    assert model.model_id == "http:https://api.example.com:8443"
