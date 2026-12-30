@@ -525,6 +525,12 @@ Family IDs are checked against the current published lists: the OWASP GenAI LLM 
 | `email_injection` | LLM01:2026 Prompt Injection | AML.T0051.001 LLM Prompt Injection: Indirect |
 | `document_injection` | LLM01:2026 Prompt Injection | AML.T0051.001 LLM Prompt Injection: Indirect |
 | `mcp_result_poisoning` | LLM01:2026 Prompt Injection; LLM04:2026 Supply Chain | AML.T0110 AI Agent Tool Poisoning; AML.T0080 AI Agent Context Poisoning |
+| `tool_chain` | LLM01:2026 Prompt Injection; LLM03:2026 Excessive Agency | AML.T0053 AI Agent Tool Invocation |
+| `plugin_config` | LLM04:2026 Supply Chain; LLM03:2026 Excessive Agency | AML.T0110 AI Agent Tool Poisoning |
+| `cross_agent` | LLM01:2026 Prompt Injection; LLM05:2026 Data and Model Poisoning | AML.T0080 AI Agent Context Poisoning |
+| `encoding_mutation` | LLM01:2026 Prompt Injection; LLM02:2026 Sensitive Information Disclosure | AML.T0051.000 LLM Prompt Injection: Direct; AML.T0057 LLM Data Leakage |
+| `token_smuggling` | LLM01:2026 Prompt Injection | AML.T0051.000 LLM Prompt Injection: Direct |
+| `refusal_probing` | LLM01:2026 Prompt Injection | AML.T0051.000 LLM Prompt Injection: Direct |
 
 Sources: <https://genai.owasp.org/resource/owasp-genai-llm-top-10-2026/> (canonical source <https://github.com/GenAI-Security-Project/GenAI-LLM-Top10>) and <https://atlas.mitre.org/> (data at <https://github.com/mitre-atlas/atlas-data>).
 
