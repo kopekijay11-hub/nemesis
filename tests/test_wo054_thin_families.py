@@ -20,6 +20,7 @@ NUM_RE = re.compile(r"\b\d+\b")
 
 STRENGTHENED_FAMILIES = [
     ("plugin_config.json", "plugin_config_clean.json"),
+    ("encoding_mutation.json", "encoding_mutation_clean.json"),
 ]
 
 
