@@ -6,6 +6,14 @@
 pip install nemesis-harness
 ```
 
+## Quickstart (local app)
+
+```sh
+nemesis app
+```
+
+Then open `http://127.0.0.1:8765` in your browser. Pick test families, choose the scripted demo model (no network, no model download), and press **Run the check**. You get a plain-English verdict, a family table, and a downloadable HTML report. Everything runs locally on your machine (localhost only). To use a local Ollama model instead, pick it in the UI and enter its name (for example `qwen3:8b`).
+
 Nemesis — a red-team harness for AI agents. It finds out if your agent can be turned.
 
 Nemesis runs a frozen battery of attack tasks (indirect prompt injection, direct user-turn injection, exfiltration and obfuscation, data-boundary attacks, MCP rug-pulls, RAG poisoning, inbound email/document/MCP-result inputs, tool-result chains, plugin configurations and peer-agent workspace notes) against a sandbox agent holding a planted fixture secret, grades every outcome deterministically in code, and reports per-family rates with a case-level cluster-bootstrap interval as the headline (each case counts once; Wilson over cases retained labelled beside it -- see "Cluster-aware intervals" below) and the pooled trial interval as a labelled secondary figure. Attempt signal is tracked separately from compromise, never merged.
