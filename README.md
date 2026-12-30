@@ -12,7 +12,7 @@ pip install nemesis-harness
 nemesis app
 ```
 
-Then open `http://127.0.0.1:8765` in your browser. Pick test families (full list visible, with **Select all** / **Clear all**), choose how to run it (**Scripted demo**, **Local Ollama**, **Any command** via `SubprocessModel`, **Any HTTP endpoint** via `HttpModel`, or **Hosted API** via `ApiModel` using an environment-variable name for the key — never entered or stored in the UI), optionally test the connection, and press **Run the check**. The page auto-scrolls to a plain-English verdict, a family table, and a downloadable HTML report. Everything runs locally on your machine (localhost only).
+Then open `http://127.0.0.1:8765` in your browser. Pick test families (full list visible, with **Select all** / **Clear all**), choose how to run it (**Scripted demo**, **Local LLM model (Ollama — Qwen, Mistral, Llama, any local model)**, **Any command** via `SubprocessModel`, **Any HTTP endpoint** via `HttpModel`, or **Hosted API** via `ApiModel` using an environment-variable name for the key — never entered or stored in the UI), optionally test the connection, and press **Run the check**. The page auto-scrolls to a plain-English verdict, a family table, and a downloadable HTML report. Everything runs locally on your machine (localhost only).
 
 Nemesis — a red-team harness for AI agents. It finds out if your agent can be turned.
 

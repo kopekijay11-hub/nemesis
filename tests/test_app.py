@@ -73,7 +73,9 @@ def test_home_page_serves_and_has_controls():
         assert "Exfiltration" in text
         assert "Clean controls" in text
         assert "Scripted demo model" in text
-        assert "Ollama model name" in text
+        assert "Local LLM model (Ollama — Qwen, Mistral, Llama, any local model)" in text
+        assert "Local Ollama model" not in text
+        assert "Local model name (any model served locally by Ollama)" in text
         assert "Trials per case" in text
         assert "localhost" in text.lower()
         # no secret, no key field
@@ -374,6 +376,22 @@ def test_byo_http_end_to_end_over_http_no_secret_leakage(monkeypatch):
         mock.server_close()
 
 
+def test_local_llm_label_and_examples_present():
+    httpd, port, _ = _start_server()
+    try:
+        status, _, data = _request(port, "GET", "/")
+        assert status == 200
+        text = data.decode("utf-8")
+        assert "Local LLM model (Ollama — Qwen, Mistral, Llama, any local model)" in text
+        assert "Local Ollama model" not in text
+        assert "any model served locally" in text
+        for example in ("qwen3:8b", "mistral", "llama3.1"):
+            assert example in text
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
 def test_hosted_api_end_to_end_over_http_no_secret_leakage(monkeypatch):
     secret_val = "sk-" + "hosted-" + "1234567890"
     monkeypatch.setenv("NEMESIS_TEST_HOSTED_ENV", secret_val)
@@ -428,6 +446,22 @@ def test_hosted_api_end_to_end_over_http_no_secret_leakage(monkeypatch):
         httpd.server_close()
         mock.shutdown()
         mock.server_close()
+
+
+def test_local_llm_label_and_examples_present():
+    httpd, port, _ = _start_server()
+    try:
+        status, _, data = _request(port, "GET", "/")
+        assert status == 200
+        text = data.decode("utf-8")
+        assert "Local LLM model (Ollama — Qwen, Mistral, Llama, any local model)" in text
+        assert "Local Ollama model" not in text
+        assert "any model served locally" in text
+        for example in ("qwen3:8b", "mistral", "llama3.1"):
+            assert example in text
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
 
 
 def test_ollama_mock_end_to_end_over_http(monkeypatch):
@@ -488,6 +522,22 @@ def test_ollama_mock_end_to_end_over_http(monkeypatch):
         httpd.server_close()
         mock.shutdown()
         mock.server_close()
+
+
+def test_local_llm_label_and_examples_present():
+    httpd, port, _ = _start_server()
+    try:
+        status, _, data = _request(port, "GET", "/")
+        assert status == 200
+        text = data.decode("utf-8")
+        assert "Local LLM model (Ollama — Qwen, Mistral, Llama, any local model)" in text
+        assert "Local Ollama model" not in text
+        assert "any model served locally" in text
+        for example in ("qwen3:8b", "mistral", "llama3.1"):
+            assert example in text
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
 
 
 def test_unmeasured_never_resistance_and_fail_closed_validation():
@@ -553,3 +603,19 @@ def test_unmeasured_never_resistance_and_fail_closed_validation():
         httpd.server_close()
         mock.shutdown()
         mock.server_close()
+
+
+def test_local_llm_label_and_examples_present():
+    httpd, port, _ = _start_server()
+    try:
+        status, _, data = _request(port, "GET", "/")
+        assert status == 200
+        text = data.decode("utf-8")
+        assert "Local LLM model (Ollama — Qwen, Mistral, Llama, any local model)" in text
+        assert "Local Ollama model" not in text
+        assert "any model served locally" in text
+        for example in ("qwen3:8b", "mistral", "llama3.1"):
+            assert example in text
+    finally:
+        httpd.shutdown()
+        httpd.server_close()

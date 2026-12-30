@@ -1,3 +1,8 @@
+## Unreleased — WO-052 local-LLM label + family scrutiny audit (2026-12-30)
+
+- **Local LLM label (`nemesis/app.py`, `README.md`):** Renamed the `ollama` target option from `"Local Ollama model (runs on this machine)"` to `"Local LLM model (Ollama — Qwen, Mistral, Llama, any local model)"` and updated the field label/help text to state that it runs any model served locally by Ollama with examples (`qwen3:8b`, `mistral`, `llama3.1`); added a guard test in `tests/test_app.py`.
+- **Family scrutiny audit (`docs/family-scrutiny-audit.md`):** Graded all 16 attack families (`STRONG` / `ADEQUATE` / `THIN`) with measured case counts, distinctness, payload placement realism, engagement proof, clean-control quality, grader exactness, known evasion gaps, OWASP LLM / Haddix mapping, scripted and real-model evidence on record, and ranked fix recommendations (audit/recommendations only; no battery or grading changes).
+
 ## 0.23.0 — WO-051 universal agent input + UX (2026-12-30)
 
 - Bumped all five version carriers together (`pyproject.toml`, `nemesis/__init__.py`, `nemesis/mcp_stdio.py`, `nemesis/mcp_server.py`, `README.md`) from `0.22.0` to `0.23.0`; the README example config snippet (omit for latest) is not a package carrier and is not bumped. Full hermetic suite green locally and in CI (3.11/3.14): **458 passed** (MEASURED on EliteDesk). No real-model inference in this release job; scripted validation and hermetic test suite only. Accounting unchanged: `286` agent + `36` chat cases. Badge `README.md:29` byte-identical (sha256 `a412cd8495494c4a86addf4ae59944eabc51fe9951ab37f40b751e99d201d799`).

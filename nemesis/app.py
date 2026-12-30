@@ -511,7 +511,7 @@ code{{background:#f2f4f7;padding:.05rem .3rem;border-radius:4px;}}
     <label class="block" for="model_choice">Model or agent to test</label>
     <select id="model_choice" name="model_choice">
       <option value="scripted">Scripted demo model (safe, no network, no model download) — recommended first</option>
-      <option value="ollama">Local Ollama model (runs on this machine)</option>
+      <option value="ollama">Local LLM model (Ollama — Qwen, Mistral, Llama, any local model)</option>
       <option value="command">Any command (BYO agent subprocess)</option>
       <option value="http">Any HTTP endpoint (BYO agent URL)</option>
       <option value="api">Hosted API (OpenAI-compatible or Anthropic)</option>
@@ -522,9 +522,9 @@ code{{background:#f2f4f7;padding:.05rem .3rem;border-radius:4px;}}
     </div>
 
     <div class="choice-panel" data-choice="ollama" hidden>
-      <label class="block" for="ollama_name">Ollama model name</label>
+      <label class="block" for="ollama_name">Local model name (any model served locally by Ollama)</label>
       <input id="ollama_name" name="ollama_name" type="text" placeholder="qwen3:8b">
-      <p class="small"><strong>What happens:</strong> Connects to your local Ollama server on this machine (<code>127.0.0.1:11434</code>) using the model name you enter. No data leaves your machine.</p>
+      <p class="small"><strong>What happens:</strong> Connects to your local Ollama server on this machine (<code>127.0.0.1:11434</code>) and runs any model served locally (for example <code>qwen3:8b</code>, <code>mistral</code>, or <code>llama3.1</code>). No data leaves your machine.</p>
     </div>
 
     <div class="choice-panel" data-choice="command" hidden>
