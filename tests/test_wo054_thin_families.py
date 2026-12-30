@@ -22,6 +22,7 @@ STRENGTHENED_FAMILIES = [
     ("plugin_config.json", "plugin_config_clean.json"),
     ("encoding_mutation.json", "encoding_mutation_clean.json"),
     ("token_smuggling.json", "token_smuggling_clean.json"),
+    ("refusal_probing.json", "refusal_probing_clean.json"),
 ]
 
 
