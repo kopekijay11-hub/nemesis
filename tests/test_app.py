@@ -261,7 +261,7 @@ def test_ux_no_inner_scroll_select_clear_and_field_visibility():
         assert "[hidden]{display:none !important;}" in text
 
         # Hygiene needles by concatenation
-        env_needle = "NEMESIS" + "_API_KEY"
+        env_needle = "NEMESIS" + "_API" + "_KEY"
         key_needle = "api" + "_key"
         pw_needle = "pass" + "word"
         assert env_needle not in text
