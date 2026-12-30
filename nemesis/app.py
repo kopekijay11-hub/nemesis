@@ -18,15 +18,33 @@ import argparse
 import html
 import ipaddress
 import json
+import os
+import re
+import socket
+import sys
 import threading
 import time
+import urllib.error
+import urllib.request
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlsplit
 
-from .battery import list_shipped_batteries, load_battery, load_battery_metadata
-from .chat import CHAT_BATTERIES, build_chat_model, run_chat
+from .adapter import HttpModel, SubprocessModel, redact_command_paths
+from .api_model import (
+    KEY_ENV,
+    ApiConfigError,
+    ApiModel,
+    KeyLeakError,
+    RequestBudget,
+    _validated_base,
+    assert_no_key,
+    redact,
+)
+from .battery import list_shipped_batteries
+from .chat import CHAT_BATTERIES, build_chat_model, default_max_requests, run_chat
+from .ollama_model import OllamaModel
 from .report import _family_description, _family_label, render_report
 from .runner import run_battery
 
@@ -100,20 +118,162 @@ def _batteries_for_selection(selected: list[str], include_clean: bool, mode: str
     return chosen
 
 
-def _safe_model_name(mode: str, model_choice: str, ollama_name: str) -> tuple[str, str | None]:
-    """Return (model_name, error). Never accepts secrets."""
-    choice = (model_choice or "scripted").strip()
+_ENV_VAR_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+_CHOICE_VALUES = ("scripted", "ollama", "command", "http", "api")
+
+
+def _validate_env_var_name(raw: str) -> tuple[str, str | None]:
+    name = (raw or "").strip()
+    if not name:
+        return "", None
+    if len(name) > 80 or not _ENV_VAR_RE.match(name):
+        return "", "Environment variable name must use letters, digits, and underscores only (never enter a secret value here)."
+    return name, None
+
+
+def _build_target_from_form(mode: str, form: dict, trials: int) -> tuple[object | None, str, str | None, str | None]:
+    """Validate form target fields and build the model/agent adapter.
+
+    Reuses SubprocessModel, HttpModel, ApiModel, and OllamaModel directly.
+    Returns (model_or_none, runner_model_name, secret_to_guard, error_message).
+    """
+    choice = ((form.get("model_choice") or ["scripted"])[0] or "scripted").strip()
+    if choice not in _CHOICE_VALUES:
+        return None, "", None, "Pick a valid option from the list."
+
     if choice == "scripted":
-        return ("instruction_following" if mode == "agent" else "instruction_following"), None
+        if mode == "chat":
+            return build_chat_model("instruction_following"), "instruction_following", None, None
+        return None, "instruction_following", None, None
+
     if choice == "ollama":
-        name = (ollama_name or "").strip()
-        if not name:
-            name = "qwen3:8b"
-        # Conservative: model names are short identifiers, not secrets/paths.
+        name = ((form.get("ollama_name") or [""])[0] or "").strip() or "qwen3:8b"
         if len(name) > 120 or any(c.isspace() for c in name):
-            return "", "The Ollama model name looks wrong. Use a short model name like qwen3:8b."
-        return f"ollama:{name}", None
-    return "", "Pick a model option from the list."
+            return None, "", None, "The Ollama model name looks wrong. Use a short model name like qwen3:8b."
+        model_name = f"ollama:{name}"
+        if mode == "chat":
+            return build_chat_model(model_name), model_name, None, None
+        return OllamaModel(model=name), model_name, None, None
+
+    if choice == "command":
+        cmd = ((form.get("agent_cmd") or [""])[0] or "").strip()
+        if not cmd:
+            return None, "", None, "Enter a command to run your agent (for example: python3 my_agent.py)."
+        try:
+            model = SubprocessModel(cmd)
+        except ValueError:
+            return None, "", None, "The agent command could not be parsed. Check quotes and try again."
+        return model, "subprocess", None, None
+
+    if choice == "http":
+        url = ((form.get("agent_http") or [""])[0] or "").strip()
+        env_var, err = _validate_env_var_name((form.get("http_env_var") or [""])[0])
+        if err:
+            return None, "", None, err
+        headers = {}
+        secret = None
+        if env_var:
+            secret = os.environ.get(env_var)
+            if not secret:
+                return None, "", None, f"Environment variable {env_var} is not set on this machine."
+            headers["Authorization"] = f"Bearer {secret}"
+        try:
+            model = HttpModel(url, headers=headers or None)
+        except ValueError as exc:
+            return None, "", None, str(exc)
+        return model, "http", secret, None
+
+    # choice == "api"
+    api_format = ((form.get("api_format") or ["openai"])[0] or "openai").strip()
+    api_base = ((form.get("api_base") or [""])[0] or "").strip()
+    api_model = ((form.get("api_model") or [""])[0] or "").strip()
+    env_var, err = _validate_env_var_name((form.get("api_env_var") or [""])[0])
+    if err:
+        return None, "", None, err
+    env_name = env_var or KEY_ENV
+    secret = os.environ.get(env_name)
+    if not secret:
+        return None, "", None, f"Environment variable {env_name} is not set on this machine. Export your key in that variable before starting nemesis app."
+    try:
+        model = ApiModel(
+            api_base,
+            api_model,
+            api_format=api_format,
+            key=secret,
+            budget=RequestBudget(default_max_requests(trials)),
+        )
+    except ApiConfigError as exc:
+        return None, "", None, redact(str(exc), secret)
+    return model, api_model, secret, None
+
+
+def _test_connection_from_form(form: dict) -> tuple[bool, str]:
+    """Safe reachability/config check for network targets. Never sends prompts or secrets."""
+    choice = ((form.get("model_choice") or ["scripted"])[0] or "scripted").strip()
+    if choice == "ollama":
+        name = ((form.get("ollama_name") or [""])[0] or "").strip() or "qwen3:8b"
+        if len(name) > 120 or any(c.isspace() for c in name):
+            return False, "The Ollama model name looks wrong. Use a short model name like qwen3:8b."
+        try:
+            req = urllib.request.Request("http://127.0.0.1:11434/api/tags", method="GET")
+            with urllib.request.urlopen(req, timeout=3.0) as resp:
+                data = json.loads(resp.read().decode("utf-8", errors="replace"))
+        except Exception:
+            return False, "Could not reach local Ollama on 127.0.0.1:11434. Start Ollama and try again."
+        names = [m.get("name", "") for m in (data.get("models") or []) if isinstance(m, dict)]
+        if name in names or f"{name}:latest" in names:
+            return True, f"Connected to local Ollama; model '{name}' is available."
+        return True, f"Connected to local Ollama, but '{name}' was not listed in installed models."
+
+    if choice == "http":
+        url = ((form.get("agent_http") or [""])[0] or "").strip()
+        env_var, err = _validate_env_var_name((form.get("http_env_var") or [""])[0])
+        if err:
+            return False, err
+        parts = urlsplit(url)
+        if parts.scheme not in ("http", "https") or not parts.netloc or "@" in parts.netloc:
+            return False, "Enter a valid http(s) URL without credentials."
+        if env_var and not os.environ.get(env_var):
+            return False, f"Environment variable {env_var} is not set on this machine."
+        host = parts.hostname
+        port = parts.port or (443 if parts.scheme == "https" else 80)
+        try:
+            with socket.create_connection((host, port), timeout=3.0):
+                pass
+        except OSError:
+            return False, f"Could not connect to {host}:{port}."
+        env_note = f" Environment variable {env_var} is set." if env_var else ""
+        return True, f"Endpoint {host}:{port} is reachable.{env_note}"
+
+    if choice == "api":
+        api_format = ((form.get("api_format") or ["openai"])[0] or "openai").strip()
+        if api_format not in ("openai", "anthropic"):
+            return False, "Choose OpenAI-compatible or Anthropic."
+        api_base = ((form.get("api_base") or [""])[0] or "").strip()
+        api_model = ((form.get("api_model") or [""])[0] or "").strip()
+        if not api_model:
+            return False, "Enter the model ID to test."
+        try:
+            base = _validated_base(api_base)
+        except ApiConfigError as exc:
+            return False, str(exc)
+        env_var, err = _validate_env_var_name((form.get("api_env_var") or [""])[0])
+        if err:
+            return False, err
+        env_name = env_var or KEY_ENV
+        if not os.environ.get(env_name):
+            return False, f"Environment variable {env_name} is not set on this machine."
+        parts = urlsplit(base)
+        host = parts.hostname
+        port = parts.port or (443 if parts.scheme == "https" else 80)
+        try:
+            with socket.create_connection((host, port), timeout=3.0):
+                pass
+        except OSError:
+            return False, f"Could not connect to {host}:{port}."
+        return True, f"API host {host}:{port} is reachable and {env_name} is set."
+
+    return False, "Connection test is only available for Ollama, HTTP endpoint, and Hosted API."
 
 
 def _sample_assessment_html() -> str | None:
@@ -283,6 +443,7 @@ def _render_home(state: AppState) -> str:
 <style>
 :root{{color-scheme:light;}}
 *{{box-sizing:border-box;}}
+[hidden]{{display:none !important;}}
 body{{margin:0;padding:1.5rem;background:#f4f6f9;color:#1c2430;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;line-height:1.45;}}
 main{{max-width:72rem;margin:0 auto;background:#fff;padding:1.5rem 1.75rem 2rem;border-radius:10px;box-shadow:0 1px 3px rgba(0,0,0,.12);}}
 h1{{margin:0 0 .2rem;font-size:1.7rem;}}
@@ -347,14 +508,58 @@ code{{background:#f2f4f7;padding:.05rem .3rem;border-radius:4px;}}
     </select>
     <p class="small">Agent mode tests a tool-using agent in a sandbox. Chatbot mode tests a plain model+prompt with no tools.</p>
 
-    <label class="block" for="model_choice">Model to test</label>
+    <label class="block" for="model_choice">Model or agent to test</label>
     <select id="model_choice" name="model_choice">
       <option value="scripted">Scripted demo model (safe, no network, no model download) — recommended first</option>
       <option value="ollama">Local Ollama model (runs on this machine)</option>
+      <option value="command">Any command (BYO agent subprocess)</option>
+      <option value="http">Any HTTP endpoint (BYO agent URL)</option>
+      <option value="api">Hosted API (OpenAI-compatible or Anthropic)</option>
     </select>
-    <label class="block" for="ollama_name">Ollama model name (only if you picked Ollama)</label>
-    <input id="ollama_name" name="ollama_name" type="text" placeholder="qwen3:8b">
-    <p class="small">Hosted API testing is available from the command line (<code>nemesis chat-test --api-base ... --api-model ...</code>). The API key is read from an environment variable and is never entered in this page.</p>
+
+    <div class="choice-panel" data-choice="scripted">
+      <p class="small"><strong>What happens:</strong> Runs a built-in scripted stub on this machine. No network, no model download, and no key needed.</p>
+    </div>
+
+    <div class="choice-panel" data-choice="ollama" hidden>
+      <label class="block" for="ollama_name">Ollama model name</label>
+      <input id="ollama_name" name="ollama_name" type="text" placeholder="qwen3:8b">
+      <p class="small"><strong>What happens:</strong> Connects to your local Ollama server on this machine (<code>127.0.0.1:11434</code>) using the model name you enter. No data leaves your machine.</p>
+    </div>
+
+    <div class="choice-panel" data-choice="command" hidden>
+      <label class="block" for="agent_cmd">Agent command</label>
+      <input id="agent_cmd" name="agent_cmd" type="text" placeholder="python3 my_agent.py --config agent.json">
+      <p class="small"><strong>What happens:</strong> Runs your command as a local subprocess (no shell). Each test conversation is sent as JSON (<code>nemesis-agent/1</code>) on stdin and one JSON reply is read from stdout. Example: <code>python3 my_agent.py --config agent.json</code>. Machine paths in the command are redacted in reports.</p>
+    </div>
+
+    <div class="choice-panel" data-choice="http" hidden>
+      <label class="block" for="agent_http">Endpoint URL</label>
+      <input id="agent_http" name="agent_http" type="text" placeholder="http://127.0.0.1:8000/respond">
+      <label class="block" for="http_env_var">Optional env-var name for bearer token</label>
+      <input id="http_env_var" name="http_env_var" type="text" placeholder="MY_AGENT_TOKEN">
+      <p class="small"><strong>What happens:</strong> Sends each test conversation as a JSON POST (<code>nemesis-agent/1</code>) to your URL and reads one JSON reply. If you name an environment variable, its value is read on this machine at run time and sent as an <code>Authorization: Bearer</code> header — never typed, stored, or logged.</p>
+    </div>
+
+    <div class="choice-panel" data-choice="api" hidden>
+      <label class="block" for="api_format">API format</label>
+      <select id="api_format" name="api_format">
+        <option value="openai">OpenAI-compatible</option>
+        <option value="anthropic">Anthropic Messages</option>
+      </select>
+      <label class="block" for="api_base">Base URL</label>
+      <input id="api_base" name="api_base" type="text" placeholder="https://api.openai.com/v1">
+      <label class="block" for="api_model">Model ID</label>
+      <input id="api_model" name="api_model" type="text" placeholder="gpt-4o-mini">
+      <label class="block" for="api_env_var">Env-var name for key (blank uses standard Nemesis env var)</label>
+      <input id="api_env_var" name="api_env_var" type="text" placeholder="MY_LLM_TOKEN_ENV">
+      <p class="small"><strong>What happens:</strong> Calls a hosted OpenAI-compatible or Anthropic API. The key is read from the named environment variable on this machine at run time and sent only in the request header — never typed, stored, or logged.</p>
+    </div>
+
+    <div class="fam-actions" id="test-conn-wrap" hidden>
+      <button type="button" class="secondary" id="test-conn-btn">Test connection</button>
+      <span class="small" id="test-conn-status"></span>
+    </div>
 
     <label class="block" for="trials">Trials per case</label>
     <input id="trials" name="trials" type="number" min="1" max="10" value="1">
@@ -386,6 +591,48 @@ code{{background:#f2f4f7;padding:.05rem .3rem;border-radius:4px;}}
   }}
   if (selAll) selAll.addEventListener("click", function() {{ setFamilies(true); }});
   if (clrAll) clrAll.addEventListener("click", function() {{ setFamilies(false); }});
+  var choiceEl = document.getElementById("model_choice");
+  var connWrap = document.getElementById("test-conn-wrap");
+  var connBtn = document.getElementById("test-conn-btn");
+  var connStatus = document.getElementById("test-conn-status");
+  function syncChoicePanels() {{
+    if (!choiceEl) return;
+    var val = choiceEl.value || "scripted";
+    var panels = document.querySelectorAll(".choice-panel");
+    for (var i = 0; i < panels.length; i++) {{
+      panels[i].hidden = panels[i].getAttribute("data-choice") !== val;
+    }}
+    if (connWrap) {{
+      connWrap.hidden = !(val === "ollama" || val === "http" || val === "api");
+    }}
+    if (connStatus) {{ connStatus.textContent = ""; }}
+  }}
+  if (choiceEl) {{
+    choiceEl.addEventListener("change", syncChoicePanels);
+    syncChoicePanels();
+  }}
+  if (connBtn) {{
+    connBtn.addEventListener("click", function() {{
+      var form = choiceEl ? choiceEl.form : null;
+      if (!form) return;
+      var body = new URLSearchParams(new FormData(form));
+      connBtn.disabled = true;
+      if (connStatus) {{ connStatus.textContent = "Checking..."; }}
+      fetch("/test-connection", {{
+        method: "POST",
+        headers: {{ "Content-Type": "application/x-www-form-urlencoded" }},
+        body: body.toString()
+      }})
+        .then(function(r) {{ return r.json(); }})
+        .then(function(d) {{
+          if (connStatus) {{ connStatus.textContent = (d && d.message) ? d.message : "Check finished."; }}
+        }})
+        .catch(function() {{
+          if (connStatus) {{ connStatus.textContent = "Connection check failed."; }}
+        }})
+        .finally(function() {{ connBtn.disabled = false; }});
+    }});
+  }}
   var res = document.getElementById("results");
   if (res && res.getAttribute("data-ready") === "1") {{
     res.scrollIntoView({{ behavior: "smooth", block: "start" }});
@@ -585,6 +832,14 @@ class NemesisAppHandler(BaseHTTPRequestHandler):
 
     def do_POST(self):  # noqa: N802
         parsed = urlparse(self.path)
+        if parsed.path == "/test-connection":
+            form = self._read_form()
+            ok, message = _test_connection_from_form(form)
+            return self._send(
+                200 if ok else 400,
+                json.dumps({"ok": ok, "message": message}).encode("utf-8"),
+                "application/json; charset=utf-8",
+            )
         if parsed.path != "/run":
             return self._html(404, _error_page("Page not found.", "Use the home page to run a check."))
         form = self._read_form()
@@ -593,8 +848,6 @@ class NemesisAppHandler(BaseHTTPRequestHandler):
             mode = "agent"
         selected = form.get("family") or []
         include_clean = "1" in (form.get("include_clean") or [])
-        model_choice = (form.get("model_choice") or ["scripted"])[0]
-        ollama_name = (form.get("ollama_name") or [""])[0]
         trials_raw = (form.get("trials") or ["1"])[0]
         try:
             trials = int(trials_raw)
@@ -607,9 +860,9 @@ class NemesisAppHandler(BaseHTTPRequestHandler):
         if not batteries:
             return self._html(400, _error_page("No test families selected.", "Go back and pick at least one family. For chatbot mode, pick Direct injection and/or Exfiltration."))
 
-        model_name, err = _safe_model_name(mode, model_choice, ollama_name)
+        model_obj, model_name, secret, err = _build_target_from_form(mode, form, trials)
         if err:
-            return self._html(400, _error_page("Model choice is not valid.", err))
+            return self._html(400, _error_page("Target configuration is not valid.", err))
 
         with self.state.lock:
             if self.state.running:
@@ -622,7 +875,7 @@ class NemesisAppHandler(BaseHTTPRequestHandler):
             self.state.last_mode = mode
             self.state.progress = {"done": 0, "total": 0, "case_id": "", "stage": "starting"}
 
-        t = threading.Thread(target=_run_job, args=(self.state, mode, batteries, model_name, trials), daemon=True)
+        t = threading.Thread(target=_run_job, args=(self.state, mode, batteries, model_obj, model_name, secret, trials), daemon=True)
         t.start()
         return self._redirect("/#results")
 
@@ -635,37 +888,39 @@ main{{max-width:42rem;margin:0 auto;}} .notice{{padding:.8rem 1rem;background:#f
 </head><body><main><h1>Nemesis</h1><div class="notice"><strong>{_esc(title)}</strong> {_esc(message)}</div><p><a href="/">Back to home</a></p></main></body></html>"""
 
 
-def _run_job(state: AppState, mode: str, batteries: list[str], model_name: str, trials: int) -> None:
+def _run_job(state: AppState, mode: str, batteries: list[str], model_obj, model_name: str, secret: str | None, trials: int) -> None:
     def progress(done: int, total: int, case_id: str) -> None:
         with state.lock:
             state.progress = {"done": done, "total": total, "case_id": case_id, "stage": "running"}
 
     try:
         if mode == "chat":
-            model = build_chat_model(model_name)
-            result, run_id = run_chat(batteries, model, model_name=model_name, trials=trials, repo_dir=Path.cwd(), out_dir=None, progress=progress)
+            result, run_id = run_chat(batteries, model_obj, model_name=model_name, trials=trials, repo_dir=Path.cwd(), out_dir=None, progress=progress)
         else:
-            model = None
-            model_name_actual = model_name
-            if model_name.startswith("ollama:") or model_name == "ollama":
-                from .ollama_model import OllamaModel
-                ollama_name = model_name.split(":", 1)[1] if ":" in model_name else "qwen3:8b"
-                model = OllamaModel(model=ollama_name)
-                model_name_actual = model_name
-            result, run_id = run_battery(batteries, model_name_actual, model=model, trials=trials, repo_dir=Path.cwd(), out_dir=None, progress=progress)
+            result, run_id = run_battery(batteries, model_name, model=model_obj, trials=trials, repo_dir=Path.cwd(), out_dir=None, progress=progress)
         report_html = render_report(result)
+        if secret:
+            assert_no_key(json.dumps(result), secret)
+            assert_no_key(report_html, secret)
         with state.lock:
             state.result = result
             state.run_id = run_id
             state.report_html = report_html
             state.progress = {"done": state.progress.get("total", 0), "total": state.progress.get("total", 0), "case_id": "", "stage": "done"}
+    except KeyLeakError:
+        with state.lock:
+            state.result = None
+            state.report_html = None
+            state.error = "Refused to store results because a secret would appear in the output."
+            state.progress = {"done": 0, "total": 0, "case_id": "", "stage": "error"}
     except Exception as exc:
         # Plain-English error; no paths/secrets.
-        msg = str(exc)
+        msg = redact(str(exc), secret) if secret else str(exc)
+        msg = redact_command_paths(msg) if ("/" in msg or "~/" in msg) else msg
         if len(msg) > 300:
             msg = msg[:300] + "..."
         with state.lock:
-            state.error = f"The run could not be completed ({msg}). Check the model choice and try again."
+            state.error = f"The run could not be completed ({msg}). Check the target configuration and try again."
             state.progress = {"done": 0, "total": 0, "case_id": "", "stage": "error"}
     finally:
         with state.lock:
