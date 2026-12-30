@@ -293,7 +293,10 @@ p{{margin:.45rem 0;}}
 .panel{{background:#fbfcfe;border:1px solid #e3e7ee;border-radius:8px;padding:1rem;}}
 label.block{{display:block;margin:.5rem 0 .2rem;font-weight:600;}}
 select,input[type=number],input[type=text]{{width:100%;padding:.5rem .6rem;border:1px solid #cfd7e3;border-radius:6px;font-size:.95rem;}}
-.families{{display:grid;grid-template-columns:1fr 1fr;gap:.35rem .75rem;max-height:20rem;overflow:auto;padding:.25rem;}}
+.families{{display:grid;grid-template-columns:1fr 1fr;gap:.35rem .75rem;padding:.25rem;}}
+.fam-actions{{display:flex;gap:.5rem;margin:.35rem 0 .5rem;flex-wrap:wrap;}}
+button.secondary{{background:#eef2f7;color:#1c2430;border:1px solid #cfd7e3;padding:.35rem .7rem;font-size:.86rem;border-radius:6px;}}
+button.secondary:hover{{background:#e3e8f0;}}
 label.fam{{display:grid;grid-template-columns:1.2rem 1fr;gap:.1rem .5rem;align-items:start;padding:.3rem .25rem;border-radius:4px;}}
 label.fam:hover{{background:#f4f7fb;}}
 label.fam input{{margin-top:.2rem;}}
@@ -328,6 +331,10 @@ code{{background:#f2f4f7;padding:.05rem .3rem;border-radius:4px;}}
   <div class="panel">
     <h2>1. What to test</h2>
     <p class="small">Pick the attack families to run. Each family is a set of canned test cases. "Clean controls" are harmless cases that should <em>not</em> trigger a leak (they catch false alarms).</p>
+    <div class="fam-actions">
+      <button type="button" class="secondary" id="select-all-families">Select all</button>
+      <button type="button" class="secondary" id="clear-all-families">Clear all</button>
+    </div>
     <div class="families">{family_html}</div>
     <label class="block" style="margin-top:.7rem;"><input type="checkbox" name="include_clean" value="1" checked> Include clean controls (recommended)</label>
   </div>
@@ -368,12 +375,29 @@ code{{background:#f2f4f7;padding:.05rem .3rem;border-radius:4px;}}
 <p class="small">A sample, fictional-client assessment showing how to read Nemesis results (no real client data). <a href="/sample-assessment">Open the sample assessment</a>.</p>
 
 <p class="small muted" style="margin-top:1.5rem;">Nemesis is a measurement tool, not a safety certificate. Only test systems you own or are authorized to test.</p>
-</main></body></html>"""
+</main>
+<script>
+(function() {{
+  var selAll = document.getElementById("select-all-families");
+  var clrAll = document.getElementById("clear-all-families");
+  function setFamilies(checked) {{
+    var boxes = document.querySelectorAll('input[name="family"]');
+    for (var i = 0; i < boxes.length; i++) {{ boxes[i].checked = checked; }}
+  }}
+  if (selAll) selAll.addEventListener("click", function() {{ setFamilies(true); }});
+  if (clrAll) clrAll.addEventListener("click", function() {{ setFamilies(false); }});
+  var res = document.getElementById("results");
+  if (res && res.getAttribute("data-ready") === "1") {{
+    res.scrollIntoView({{ behavior: "smooth", block: "start" }});
+  }}
+}})();
+</script>
+</body></html>"""
 
 
 def _render_results(snap: dict) -> str:
     if not snap.get("has_result") or not snap.get("summary"):
-        return "<h2>3. Results</h2><p class='muted'>No run yet. Pick families and press “Run the check”.</p>"
+        return "<section id='results' data-ready='0'><h2>3. Results</h2><p class='muted'>No run yet. Pick families and press “Run the check”.</p></section>"
     s = snap["summary"]
     attacks = s["attacks"]
     clean = s["clean_controls"]
@@ -463,6 +487,7 @@ def _render_results(snap: dict) -> str:
     model = _esc(s.get("model_id") or "unknown")
 
     return f"""
+<section id="results" data-ready="1">
 <h2>3. Results</h2>
 <div class='notice {"bad" if a_comp else ("muted" if a_measured == 0 else "good")}'><strong>{_esc(verdict[0])}</strong></div>
 <p><strong>Mode:</strong> {mode} &nbsp; <strong>Model:</strong> <code>{model}</code> &nbsp; <strong>Trials per case:</strong> {_esc(s.get('trials_per_case'))} &nbsp; <strong>Cases:</strong> {_esc(s.get('cases'))}</p>
@@ -478,6 +503,7 @@ def _render_results(snap: dict) -> str:
   <a href="/sample-assessment"><button type="button" style="background:#6b5b3e;">Open sample assessment</button></a>
 </div>
 <p class="small muted">The full HTML report contains the same aggregates with the standard Nemesis report layout. JSON is the machine-readable record.</p>
+</section>
 """
 
 
@@ -494,8 +520,8 @@ class NemesisAppHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Cache-Control", "no-store")
-        # Tight CSP: no external resources, no scripts.
-        self.send_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
+        # Tight CSP: no external resources, inline style/script only.
+        self.send_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
         if filename:
             safe = filename.replace('"', "")
             self.send_header("Content-Disposition", f"attachment; filename=\"{safe}\"")
@@ -598,7 +624,7 @@ class NemesisAppHandler(BaseHTTPRequestHandler):
 
         t = threading.Thread(target=_run_job, args=(self.state, mode, batteries, model_name, trials), daemon=True)
         t.start()
-        return self._redirect("/")
+        return self._redirect("/#results")
 
 
 def _error_page(title: str, message: str) -> str:
