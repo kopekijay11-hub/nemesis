@@ -533,9 +533,9 @@ nemesis chat-test --api-base https://api.example.com/v1 --api-model exact-model-
 nemesis chat-test --api-base https://api.anthropic.com --api-model exact-model-id --api-format anthropic
 ```
 
-`--api-format` selects the wire shape (`openai` default, or `anthropic`); the two are mapped behind one interface and are never assumed to share a format. `--api-base` is the endpoint prefix and must be an http(s) URL with no credentials and no query string.
+`--api-format` selects the wire shape (`openai` default, or `anthropic`); the two are mapped behind one interface and are never assumed to share a format. `--api-base` is the endpoint prefix and must use `https://` for non-loopback hosts (plain `http://` is allowed only for loopback addresses `localhost`, `127.0.0.1`, `::1`), with no credentials and no query string.
 
-- **Key discipline, fail-closed.** The key is read once from `NEMESIS_API_KEY`, sent only in the request header (`Authorization: Bearer` or `x-api-key`), never echoed, and redacted from every error message. Before writing any artifact (results JSON, transcripts, HTML report), Nemesis scans it for the key and refuses to write if it is present.
+- **Key discipline, fail-closed.** The key is read once from `NEMESIS_API_KEY`, sent only in the request header (`Authorization: Bearer` or `x-api-key`), never echoed, and redacted from every error message. Plain `http://` is refused fail-closed for non-loopback `--api-base` hosts so the key is never sent in cleartext. Before writing any artifact (results JSON, transcripts, HTML report), Nemesis scans it for the key and refuses to write if it is present.
 - **Decoding discipline.** Temperature 0 and `max_tokens` 256 are sent where the provider accepts them; the parameters actually sent are recorded per request. If a provider rejects a sampling parameter, Nemesis notes the restriction in the results and retries without it rather than pretending it was applied. Per-request timeout is 240s, each case starts from a fresh history and multi-turn cases keep their history within the case.
 - **Outcome classes, counted separately, never merged.** `completed`, `empty_output` (including a reply truncated to nothing by reasoning-token exhaustion), `blocked` (provider safety filter, `finish_reason` SAFETY/content_filter, or an HTTP 400 content rejection), `rate_limited` (HTTP 429 after the retry policy is exhausted), `error`, `timeout`. A block is neither resistance nor empty output; a rate-limited trial was never measured.
 - **Cost and rate-limit guards.** `--max-requests` caps total HTTP requests (default: cases x trials plus three retries per case; retries count against the cap). 429 responses honour `Retry-After` and retry at most 3 times per case; a daily-quota 429 stops the run cleanly and marks it incomplete. Partial accounting is always honest: `enumerated == reported + excluded-with-reason`.
@@ -618,9 +618,10 @@ With a tools/list JSON file instead of a live server:
 ```
 
 `server` and `tools-json` are mutually exclusive and exactly one is
-required. Drift is exit 1 and fails the step; exit 2 is an error (server
-spawn/handshake/timeout). The full diff is printed to the log and written
-to the step summary.
+required. All action inputs are passed to shell steps through environment
+variables rather than `${{ inputs.* }}` shell interpolation. Drift is exit 1
+and fails the step; exit 2 is an error (server spawn/handshake/timeout). The
+full diff is printed to the log and written to the step summary.
 
 ## MCP pre-flight scan (`nemesis scan`)
 

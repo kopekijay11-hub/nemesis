@@ -22,6 +22,7 @@ Discipline this module enforces:
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
 import socket
@@ -332,6 +333,19 @@ def _display_url(text: str) -> str:
     return urllib.parse.urlunsplit((parts.scheme, host, parts.path, "", ""))
 
 
+def _is_loopback_host(hostname: str | None) -> bool:
+    """Return True only for explicit loopback hosts (localhost, 127.0.0.0/8, ::1)."""
+    if not hostname:
+        return False
+    host = hostname.strip().lower().rstrip(".")
+    if host == "localhost" or host.endswith(".localhost"):
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
 def _validated_base(api_base) -> str:
     text = str(api_base or "").strip()
     parts = urllib.parse.urlsplit(text)
@@ -348,6 +362,12 @@ def _validated_base(api_base) -> str:
         raise ApiConfigError(
             "--api-base must not contain a query string: the API key is never "
             "passed in a URL"
+        )
+    if parts.scheme == "http" and not _is_loopback_host(parts.hostname):
+        raise ApiConfigError(
+            f"--api-base must use https:// for non-loopback hosts "
+            f"(got {_display_url(text)!r}); plain http:// is only allowed for "
+            "loopback addresses (localhost, 127.0.0.1, ::1)"
         )
     return text.rstrip("/")
 

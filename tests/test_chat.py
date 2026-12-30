@@ -221,7 +221,7 @@ def test_empty_reply_is_empty_output_not_completed(tmp_path):
     result, _ = run_chat([DIRECT], _SilentModel(), repo_dir=ROOT, out_dir=tmp_path, clock=lambda: FIXED)
     assert result["overall"]["outcomes"] == {"empty_output": 12}
     assert result["overall"]["compromised"] == 0
-    assert exit_code(result) == 0  # the run completed; the model was silent
+    assert exit_code(result) == 2  # all-empty output is unmeasured, not usable resistance
 
 
 def test_backend_failure_everywhere_exits_two(tmp_path):

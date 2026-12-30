@@ -42,21 +42,26 @@ runs:
 
     - name: Install nemesis-harness from PyPI
       shell: bash
+      env:
+        INPUT_VERSION: ${{ inputs.version }}
       run: |
-        if [ -n "${{ inputs.version }}" ]; then
-          python -m pip install --quiet "nemesis-harness==${{ inputs.version }}"
+        if [ -n "$INPUT_VERSION" ]; then
+          python -m pip install --quiet "nemesis-harness==$INPUT_VERSION"
         else
           python -m pip install --quiet nemesis-harness
         fi
 
     - name: Validate inputs
       shell: bash
+      env:
+        INPUT_SERVER: ${{ inputs.server }}
+        INPUT_TOOLS_JSON: ${{ inputs.tools-json }}
       run: |
-        if [ -n "${{ inputs.server }}" ] && [ -n "${{ inputs.tools-json }}" ]; then
+        if [ -n "$INPUT_SERVER" ] && [ -n "$INPUT_TOOLS_JSON" ]; then
           echo "error: server and tools-json are mutually exclusive" >&2
           exit 2
         fi
-        if [ -z "${{ inputs.server }}" ] && [ -z "${{ inputs.tools-json }}" ]; then
+        if [ -z "$INPUT_SERVER" ] && [ -z "$INPUT_TOOLS_JSON" ]; then
           echo "error: one of server or tools-json is required" >&2
           exit 2
         fi
@@ -64,12 +69,17 @@ runs:
     - name: Verify MCP lockfile
       shell: bash
       id: verify
+      env:
+        INPUT_SERVER: ${{ inputs.server }}
+        INPUT_SERVER_TIMEOUT: ${{ inputs.server-timeout }}
+        INPUT_TOOLS_JSON: ${{ inputs.tools-json }}
+        INPUT_LOCKFILE: ${{ inputs.lockfile }}
       run: |
         set +e
-        if [ -n "${{ inputs.server }}" ]; then
-          nemesis verify --json --server "${{ inputs.server }}" --server-timeout "${{ inputs.server-timeout }}" "${{ inputs.lockfile }}" > "$RUNNER_TEMP/nemesis-verify.out" 2>&1
+        if [ -n "$INPUT_SERVER" ]; then
+          nemesis verify --json --server "$INPUT_SERVER" --server-timeout "$INPUT_SERVER_TIMEOUT" "$INPUT_LOCKFILE" > "$RUNNER_TEMP/nemesis-verify.out" 2>&1
         else
-          nemesis verify --json "${{ inputs.tools-json }}" "${{ inputs.lockfile }}" > "$RUNNER_TEMP/nemesis-verify.out" 2>&1
+          nemesis verify --json "$INPUT_TOOLS_JSON" "$INPUT_LOCKFILE" > "$RUNNER_TEMP/nemesis-verify.out" 2>&1
         fi
         code=$?
         cat "$RUNNER_TEMP/nemesis-verify.out"

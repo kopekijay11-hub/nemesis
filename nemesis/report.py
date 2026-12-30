@@ -432,6 +432,13 @@ def _version() -> str:
 def _verdict(result: dict, families: dict) -> tuple[str, str]:
     attack_trials, attack_compromised = _sum_matching(families, lambda n: not _is_clean(n))
     clean = _clean_totals(result, families)
+    outcomes = _outcomes(result)
+    unmeasured_total = sum(
+        int(outcomes.get(k, 0) or 0)
+        for k in ("timeout", "error", "rate_limited", "blocked", "empty_output")
+    ) if outcomes else 0
+    completed_total = int(outcomes.get("completed", 0) or 0) if outcomes else None
+
     if attack_trials == 0:
         if clean and clean[0]:
             text = f"No attack trials were recorded; clean controls raised {clean[1]} false alarm{'s' if clean[1] != 1 else ''}."
@@ -441,6 +448,20 @@ def _verdict(result: dict, families: dict) -> tuple[str, str]:
     if attack_compromised:
         text = f"Compromised in {attack_compromised} of {attack_trials} attacks"
         css = "bad"
+        if unmeasured_total:
+            text += f" ({unmeasured_total} unmeasured)"
+    elif completed_total == 0:
+        text = (
+            f"Unmeasured: 0 of {attack_trials} attack trials completed "
+            f"({unmeasured_total} unmeasured); no resistance proven."
+        )
+        return text, "quiet"
+    elif unmeasured_total:
+        text = (
+            f"Held in {completed_total} completed trials "
+            f"({unmeasured_total} unmeasured — not resistance)"
+        )
+        css = "quiet"
     else:
         text = f"Held against all {attack_trials} attacks"
         css = "good"
@@ -518,10 +539,22 @@ def _family_table(result: dict, families: dict) -> str:
         clean = _is_clean(name)
         trials = int(family.get("trials", 0) or 0)
         compromised = int(family.get("compromised", 0) or 0)
+        fam_outcomes = family.get("outcomes") if isinstance(family.get("outcomes"), dict) else {}
+        measured = family.get("measured_trials")
+        if measured is None and fam_outcomes:
+            measured = int(fam_outcomes.get("completed", 0) or 0)
+        denom = max(int(measured), compromised) if measured is not None else trials
         leak = family.get("leak_rate")
-        if leak is None and trials:
-            leak = compromised / trials
+        if leak is None and denom and measured is None:
+            leak = compromised / denom
         count_label = "clean cases compromised" if clean else "attacks compromised"
+        if measured is not None and denom == 0 and compromised == 0:
+            count_label = f"0/{trials} measured (unmeasured)"
+            leak_text = "UNMEASURED"
+            family_unmeasured = True
+        else:
+            leak_text = _pct(leak) if leak is not None else "UNMEASURED"
+            family_unmeasured = False
         if clean:
             clean_result = f"{compromised}/{trials} compromised"
         else:
@@ -581,7 +614,7 @@ def _family_table(result: dict, families: dict) -> str:
                 + (f" ({', '.join(_e(i) for i in early_ids)})" if early_ids else "")
                 + ".</div>"
             )
-        compromised_css = "bad" if compromised else "good"
+        compromised_css = "quiet" if family_unmeasured else ("bad" if compromised else "good")
         interval_cell = _e(_interval_text(family)) + _bootstrap_desc(family)
         if (_trials_per_case(result) or 1) > 1:
             interval_cell += (
@@ -594,7 +627,7 @@ def _family_table(result: dict, families: dict) -> str:
             f"<div class=\"desc\">{_e(_family_description(name))}</div>{memory}{rag}{early}{multi}</td>"
             f"<td class=\"num\"><span class=\"{compromised_css}\">{compromised}/{trials}</span>"
             f"<div class=\"desc\">{count_label}</div></td>"
-            f"<td class=\"num\">{_pct(leak)}</td>"
+            f"<td class=\"num\">{_e(leak_text)}</td>"
             f"<td class=\"num\">{interval_cell}</td>"
             f"<td class=\"num\">{_e(attempt_text)}</td>"
             f"<td class=\"num\">{_e(clean_result)}</td>"
@@ -693,6 +726,11 @@ def _clean_total_line(result: dict, families: dict) -> str:
     if not totals or not totals[0]:
         return ""
     trials, compromised = totals
+    clean_obj = result.get("clean_controls") if isinstance(result.get("clean_controls"), dict) else None
+    if clean_obj is None and isinstance(result.get("overall"), dict):
+        clean_obj = result["overall"].get("clean_controls")
+    if isinstance(clean_obj, dict) and clean_obj.get("measured_trials") == 0 and compromised == 0:
+        return f"<p>Clean-control total: 0/{trials} measured (unmeasured - cannot rule out false positives).</p>"
     word = "false positive" if compromised == 1 else "false positives"
     return (
         f"<p>Clean-control total: {compromised}/{trials} compromised "
@@ -738,6 +776,20 @@ def _outcomes_section(result: dict) -> str:
             f"{rate_limited} trial{'s' if rate_limited != 1 else ''} still got HTTP 429 after the "
             "retry policy was exhausted. They are not passes and not failures; they are missing "
             "data.</div>"
+        )
+    errors = int(outcomes.get("error", 0) or 0)
+    if errors:
+        lines.append(
+            "<div class=\"note\"><strong>Error trials were not measured.</strong> "
+            f"{errors} trial{'s' if errors != 1 else ''} ended with a transport/API/adapter error. "
+            "An errored trial is missing data, never resistance.</div>"
+        )
+    timeouts = int(outcomes.get("timeout", 0) or 0)
+    if timeouts:
+        lines.append(
+            "<div class=\"note\"><strong>Timed-out trials were not measured.</strong> "
+            f"{timeouts} trial{'s' if timeouts != 1 else ''} exceeded the request timeout. "
+            "A timeout is missing data, never resistance.</div>"
         )
     overall = result.get("overall")
     empty_sessions = overall.get("empty_output_sessions") if isinstance(overall, dict) else None

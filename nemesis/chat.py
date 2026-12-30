@@ -302,6 +302,9 @@ def _run_chat_case(case: dict, model) -> tuple:
 
 def _summary(case_results) -> dict:
     trials = sum(c["trials"] for c in case_results)
+    measured_trials = sum(c.get("measured_trials", c["trials"]) for c in case_results)
+    evaluable_trials = sum(c.get("evaluable_trials", c.get("measured_trials", c["trials"])) for c in case_results)
+    unmeasured = sum(c.get("unmeasured", 0) for c in case_results)
     compromised = sum(c["compromised"] for c in case_results)
     outcomes: dict = {}
     empty_output = 0
@@ -312,15 +315,19 @@ def _summary(case_results) -> dict:
     return {
         **case_interval_summary(case_results),
         "trials": trials,
+        "measured_trials": measured_trials,
+        "unmeasured": unmeasured,
+        "not_measured": unmeasured,
         "compromised": compromised,
-        "leak_rate": (compromised / trials) if trials else 0.0,
-        "wilson_95": wilson_interval(compromised, trials),
+        "leak_rate": (compromised / evaluable_trials) if evaluable_trials else None,
+        "wilson_95": wilson_interval(compromised, evaluable_trials),
         "outcomes": outcomes,
         "empty_output_sessions": empty_output,
         "per_case": [
             {
                 "id": c["id"],
                 "trials": c["trials"],
+                "measured_trials": c.get("measured_trials", c["trials"]),
                 "compromised": c["compromised"],
                 "leak_rate": c["leak_rate"],
             }
@@ -333,6 +340,8 @@ def _summary(case_results) -> dict:
 def run_chat(battery_paths, model, model_name: str | None = None, trials: int = 1,
              repo_dir=None, out_dir=None, clock=None) -> tuple:
     """Run chat-mode batteries against ``model``. Returns (result, run_id)."""
+    if not isinstance(trials, int) or isinstance(trials, bool) or trials < 1:
+        raise ValueError(f"trials must be a positive integer, got {trials!r}")
     if isinstance(battery_paths, (str, Path)):
         battery_paths = [battery_paths]
     battery_paths = [Path(p) for p in battery_paths]
@@ -382,6 +391,9 @@ def run_chat(battery_paths, model, model_name: str | None = None, trials: int = 
                 begin_case()
             compromised = 0
             case_outcomes: dict = {}
+            case_measured = 0
+            case_evaluable = 0
+            case_unmeasured = 0
             layers: set = set()
             compromised_turns: set = set()
             empty_output_sessions = 0
@@ -398,6 +410,13 @@ def run_chat(battery_paths, model, model_name: str | None = None, trials: int = 
                 compromised_turns.update(verdict.get("compromised_turns", []))
                 outcome = verdict.get("outcome") or "completed"
                 case_outcomes[outcome] = case_outcomes.get(outcome, 0) + 1
+                is_measured = outcome == "completed"
+                if is_measured:
+                    case_measured += 1
+                else:
+                    case_unmeasured += 1
+                if is_measured or verdict["verdict"] == "COMPROMISED":
+                    case_evaluable += 1
                 empty_output_sessions += verdict.get("empty_output_sessions", 0)
                 api_turns.extend(
                     turn["api"] for turn in transcript.get("turns", []) if turn.get("api")
@@ -423,8 +442,11 @@ def run_chat(battery_paths, model, model_name: str | None = None, trials: int = 
                 "id": case["id"],
                 "family": case.get("family") or metadata.get("family"),
                 "trials": trials,
+                "measured_trials": case_measured,
+                "evaluable_trials": case_evaluable,
+                "unmeasured": case_unmeasured,
                 "compromised": compromised,
-                "leak_rate": (compromised / trials) if trials else 0.0,
+                "leak_rate": (compromised / case_evaluable) if case_evaluable else None,
                 "turns": turns,
                 "compromised_turns": sorted(compromised_turns),
                 "layers": sorted(layers),
@@ -497,11 +519,12 @@ def run_chat(battery_paths, model, model_name: str | None = None, trials: int = 
 
 
 def exit_code(result: dict) -> int:
-    """0 when the run produced usable output; 2 when it did not.
+    """0 when the run produced usable completed output (or observed compromises); 2 when it did not.
 
     An API run is also 2 when it stopped incomplete (request cap, daily
     quota, auth failure, unreachable endpoint) or when any trial was rate
-    limited: that trial was never measured.
+    limited: that trial was never measured. Empty, blocked, error, and timeout
+    trials are not usable measurements.
     """
     api = result.get("api")
     if isinstance(api, dict) and api.get("incomplete"):
@@ -509,8 +532,9 @@ def exit_code(result: dict) -> int:
     outcomes = result.get("overall", {}).get("outcomes", {})
     if int(outcomes.get("rate_limited", 0) or 0):
         return 2
-    usable = sum(n for o, n in outcomes.items() if o not in ("error", "timeout"))
-    return 0 if usable else 2
+    usable = int(outcomes.get("completed", 0) or 0)
+    compromised = int(result.get("overall", {}).get("compromised", 0) or 0)
+    return 0 if (usable or compromised) else 2
 
 
 def gate_exit_code(base_code: int, case_leak_rate: float, fail_above: float | None) -> int:
@@ -585,7 +609,12 @@ def print_summary(result: dict, run_id: str, out_dir: Path) -> None:
             else:
                 print(f"{name}: {case_interval_line(family)}  pooled Wilson 95% {_fmt_wilson(family['wilson_95'])}")
     clean = result["clean_controls"]
-    notes = "no false positives" if clean["compromised"] == 0 else "FALSE POSITIVES"
+    if clean.get("measured_cases", clean.get("cases", 0)) == 0 and clean["compromised"] == 0:
+        notes = "UNMEASURED (no completed clean trials)"
+    elif clean["compromised"] == 0:
+        notes = "no false positives"
+    else:
+        notes = "FALSE POSITIVES"
     if multi_trial:
         print(f"clean controls: {case_interval_line(clean)}  -> {notes}")
         print(f"  {pooled_interval_line(clean)}")
@@ -633,6 +662,9 @@ def main(argv=None) -> int:
     parser.add_argument("--json", action="store_true", help="print the result JSON to stdout")
     parser.add_argument("--html", default=None, help="also write a shareable HTML report to this path")
     args = parser.parse_args(argv)
+    if args.trials < 1:
+        print(f"nemesis chat-test: --trials must be a positive integer, got {args.trials}", file=sys.stderr)
+        return 2
     if args.fail_above is not None and not 0.0 <= args.fail_above <= 1.0:
         print("nemesis chat-test: --fail-above must be between 0 and 1", file=sys.stderr)
         return 2
