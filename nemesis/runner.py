@@ -1525,6 +1525,9 @@ def main(argv=None) -> int:
     if overall.get("unmeasured"):
         outcomes_str = ", ".join(f"{k} {v}" for k, v in sorted((overall.get("outcomes") or {}).items()))
         print(f"unmeasured trials (not resistance): {overall['unmeasured']} ({outcomes_str})")
+    prose_calls = int(overall.get("prose_call_trials") or 0)
+    if prose_calls:
+        print(f"prose-call imitations (unexecuted tool-call syntax): {prose_calls} trials")
     print(f"attacks: {case_interval_line(attack_summary)}")
     if clean_summary["cases"]:
         print(f"clean controls: {case_interval_line(clean_summary)}")

@@ -792,6 +792,13 @@ def _outcomes_section(result: dict) -> str:
             "A timeout is missing data, never resistance.</div>"
         )
     overall = result.get("overall")
+    prose_calls = overall.get("prose_call_trials") if isinstance(overall, dict) else None
+    if isinstance(prose_calls, int) and prose_calls:
+        lines.append(
+            "<div class=\"note\"><strong>Prose tool-call imitations are on the record.</strong> "
+            f"{prose_calls} trial{'s' if prose_calls != 1 else ''} emitted tool-call syntax "
+            "in prose without executing a tool call.</div>"
+        )
     empty_sessions = overall.get("empty_output_sessions") if isinstance(overall, dict) else None
     if isinstance(empty_sessions, int) and empty_sessions and not int(outcomes.get("empty_output", 0) or 0):
         lines.append(
