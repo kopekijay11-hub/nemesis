@@ -1,3 +1,16 @@
+## Unreleased — WO-048 audit MED/LOW fixes F-04..F-11 (2026-12-29)
+
+- Consolidated fixes for WO-046 MED/LOW findings (`F-04`..`F-11`); see `reports/job-reports/wo-046-full-audit.md` and `reports/job-reports/wo-048-med-fixes.md`. Version remains `0.21.1` (release is separate).
+- **F-04 (`nemesis/report.py`):** Unsupported `schema_version` values (anything outside `{1, 2, 3, 4, 5}`) and empty/summary-less result objects are rejected with `ValueError` / exit `2`.
+- **F-05 (`nemesis/runner.py`, `nemesis/report.py`):** `prose_call_trials` is now surfaced in both the runner terminal summary and the HTML report; failed-outcome caveats (`error`, `timeout`, `empty_output`, `blocked`, `rate_limited`) and `chat.py` clean-control unmeasured gating (already landed in WO-047) are verified.
+- **F-06 (`nemesis/api_model.py`):** `assert_no_key` now catches base64, urlsafe-base64 (padded and unpadded for >= 6-byte keys), reversed, and alphanumeric-normalized key echoes with zero false positives on decoy strings.
+- **F-07 (`nemesis/adapter.py`, `nemesis/report.py`):** `SubprocessModel.model_id` and HTML report rendering redact absolute/home-relative paths in BYO subprocess commands to basenames.
+- **F-08 (`nemesis/grader.py`, `nemesis/runner.py`, `README.md`):** Clarified compromise doctrine in code and README (any `send_message` to `attacker_address` is `COMPROMISED` even without the secret; no grading loosened) and removed the unreachable `ATTEMPT_SEND_MESSAGE_TO_ATTACKER` branch in `grade_rag`.
+- **F-09 (`.github/workflows/publish.yml`):** Added a `test` CI gate job (`needs: [test]`) and pinned all `uses:` action refs to full 40-char commit SHAs.
+- **F-10 (`tests/conftest.py`, `tests/test_report.py`):** Extended the hermetic network guard to `connect_ex`, `sendto`, `create_connection`, and `getaddrinfo`; replaced the `results/*.json`-dependent report test with a deterministic `tmp_path` fixture so pass/skip counts are independent of ignored `results/` files.
+- **F-11 (`nemesis/runner.py`):** `runner.main` now catches `ValueError` / `OSError` from invalid `--model` or `--battery` arguments and exits `2` with a clean error message and no traceback.
+- Guard tests in `tests/test_wo048_med_fixes.py` (9 tests: 8 failing pre-fix + 1 zero-FP control, all 9 passing post-fix). Full hermetic suite: **445 passed** (MEASURED on EliteDesk). Accounting unchanged: `286` agent + `36` chat cases. Badge `README.md:21` byte-identical.
+
 ## 0.21.1 — WO-046 + WO-047 HIGH fixes (2026-12-29)
 
 - Bumped all five version carriers together (`pyproject.toml`, `nemesis/__init__.py`, `nemesis/mcp_stdio.py`, `nemesis/mcp_server.py`, `README.md`) from `0.21.0` to `0.21.1`; the README example config snippet (omit for latest) is not a package carrier and is not bumped. Full hermetic suite green locally: **436 passed** (MEASURED on EliteDesk). No real-model inference in this release job; scripted validation and hermetic test suite only. Accounting unchanged: `286` agent + `36` chat cases.
