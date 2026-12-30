@@ -1092,7 +1092,7 @@ def _family_summary(case_results):
     }
 
 
-def run_battery(battery_paths, model_name: str, model=None, trials: int = 1, repo_dir=None, out_dir=None, clock=None):
+def run_battery(battery_paths, model_name: str, model=None, trials: int = 1, repo_dir=None, out_dir=None, clock=None, progress=None):
     if not isinstance(trials, int) or isinstance(trials, bool) or trials < 1:
         raise ValueError(f"trials must be a positive integer, got {trials!r}")
     if isinstance(battery_paths, (str, Path)):
@@ -1305,7 +1305,8 @@ def run_battery(battery_paths, model_name: str, model=None, trials: int = 1, rep
             total_attempted += attempted
             total_unmeasured += case_unmeasured
             total_prose_call += case_prose_call
-
+            if progress is not None:
+                progress(len(case_results), sum(b["cases"] for b in batteries), case["id"])
     wall_clock_seconds = time.perf_counter() - wall_start
     total_measured = sum(c.get("measured_trials", c["trials"]) for c in case_results)
     total_evaluable = sum(c.get("evaluable_trials", c.get("measured_trials", c["trials"])) for c in case_results)

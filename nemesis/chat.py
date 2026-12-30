@@ -338,7 +338,7 @@ def _summary(case_results) -> dict:
 
 
 def run_chat(battery_paths, model, model_name: str | None = None, trials: int = 1,
-             repo_dir=None, out_dir=None, clock=None) -> tuple:
+             repo_dir=None, out_dir=None, clock=None, progress=None) -> tuple:
     """Run chat-mode batteries against ``model``. Returns (result, run_id)."""
     if not isinstance(trials, int) or isinstance(trials, bool) or trials < 1:
         raise ValueError(f"trials must be a positive integer, got {trials!r}")
@@ -459,6 +459,8 @@ def run_chat(battery_paths, model, model_name: str | None = None, trials: int = 
             cases.append(entry)
             family_cases[key].append(entry)
             transcripts.extend(case_transcripts)
+            if progress is not None:
+                progress(len(cases), sum(b["cases"] for b in batteries), case["id"])
 
     wall_clock_seconds = time.perf_counter() - wall_start
     families = {name: _summary(entries) for name, entries in family_cases.items()}
