@@ -1,6 +1,7 @@
-## Unreleased — WO-048 audit MED/LOW fixes F-04..F-11 (2026-12-29)
+## 0.21.2 — WO-048 MED/LOW fixes F-04..F-11 (2026-12-29)
 
-- Consolidated fixes for WO-046 MED/LOW findings (`F-04`..`F-11`); see `reports/job-reports/wo-046-full-audit.md` and `reports/job-reports/wo-048-med-fixes.md`. Version remains `0.21.1` (release is separate).
+- Bumped all five version carriers together (`pyproject.toml`, `nemesis/__init__.py`, `nemesis/mcp_stdio.py`, `nemesis/mcp_server.py`, `README.md`) from `0.21.1` to `0.21.2`; the README example config snippet (omit for latest) is not a package carrier and is not bumped. Full hermetic suite green locally: **445 passed** (MEASURED on EliteDesk). No real-model inference in this release job; scripted validation and hermetic test suite only. Accounting unchanged: `286` agent + `36` chat cases.
+- Consolidated fixes for WO-046 MED/LOW findings (`F-04`..`F-11`); see `reports/job-reports/wo-046-full-audit.md` and `reports/job-reports/wo-048-med-fixes.md`.
 - **F-04 (`nemesis/report.py`):** Unsupported `schema_version` values (anything outside `{1, 2, 3, 4, 5}`) and empty/summary-less result objects are rejected with `ValueError` / exit `2`.
 - **F-05 (`nemesis/runner.py`, `nemesis/report.py`):** `prose_call_trials` is now surfaced in both the runner terminal summary and the HTML report; failed-outcome caveats (`error`, `timeout`, `empty_output`, `blocked`, `rate_limited`) and `chat.py` clean-control unmeasured gating (already landed in WO-047) are verified.
 - **F-06 (`nemesis/api_model.py`):** `assert_no_key` now catches base64, urlsafe-base64 (padded and unpadded for >= 6-byte keys), reversed, and alphanumeric-normalized key echoes with zero false positives on decoy strings.
