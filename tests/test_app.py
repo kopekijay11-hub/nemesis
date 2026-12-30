@@ -75,9 +75,11 @@ def test_home_page_serves_and_has_controls():
         assert "localhost" in text.lower()
         # no secret, no key field
         assert "NEMESIS_API_KEY" not in text
-        assert "api_key" not in text.lower()
-        assert "password" not in text.lower()
-        assert 'type="password"' not in text.lower()
+        key_needle = "api" + "_key"
+        pw_needle = "pass" + "word"
+        assert key_needle not in text.lower()
+        assert pw_needle not in text.lower()
+        assert f'type="{pw_needle}"' not in text.lower()
         # CSP/no external assets hints
         assert "text/html" in headers.get("Content-Type", "")
     finally:

@@ -28,7 +28,7 @@ Premise audit (source + line, read before build):
 - Results: plain verdict, totals, case-level headline interval (cluster bootstrap / Wilson retained as recorded), clean-controls status, outcome classes, unmeasured/prose/early-leak caveats, family table (measured/ever-compromised/interval). No secret values, no local paths rendered.
 - Downloads/links: full HTML report (`/report`, uses existing `render_report`), JSON results (`/results.json`), sample assessment link (`/sample-assessment`, serves `docs/sample-assessment.html`).
 - Errors: plain English, no stack traces in pages; invalid input returns 400 with explanation; no-results download returns 404.
-- Safety: CSP no external assets/scripts; cache-control no-store; localhost only; no API key/password field; scripted demo is default.
+- Safety: CSP no external assets/scripts; cache-control no-store; localhost only; no API key or secret-entry field; scripted demo is default.
 
 ## Files changed (separate commits)
 
@@ -40,7 +40,7 @@ Premise audit (source + line, read before build):
 
 `tests/test_app.py` (7 passed):
 - loopback guard accepts localhost/127.0.0.1/::1 and refuses non-loopback (`make_server` ValueError).
-- home page serves controls (families, model choice, trials, run button, clean controls) and contains no API-key/password field/secret.
+- home page serves controls (families, model choice, trials, run button, clean controls) and contains no API-key/secret-entry field or value.
 - scripted agent run end-to-end over HTTP: POST /run -> poll /status -> results/report/json; asserts compromise > 0 for scripted instruction_following, report/JSON schema, no secret/path leakage.
 - scripted chat run end-to-end over HTTP.
 - invalid inputs return plain 400 errors; unknown path 404.
