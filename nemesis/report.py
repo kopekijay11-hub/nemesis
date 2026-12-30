@@ -919,10 +919,27 @@ def _limits_section(result: dict) -> str:
 
 # -- public API ------------------------------------------------------------
 
-def render_report(result: dict, demo_label: str | None = None) -> str:
-    """Render one results object as a self-contained HTML document."""
+SUPPORTED_SCHEMA_VERSIONS = frozenset({1, 2, 3, 4, 5})
+
+
+def _validate_results_schema(result: dict) -> None:
+    """Reject non-object or unsupported results schema versions."""
     if not isinstance(result, dict):
         raise ValueError("results must be a JSON object")
+    if "schema_version" in result:
+        sv = result["schema_version"]
+        if isinstance(sv, bool) or not isinstance(sv, int) or sv not in SUPPORTED_SCHEMA_VERSIONS:
+            raise ValueError(
+                f"unsupported results schema_version {sv!r}; "
+                f"supported versions: {sorted(SUPPORTED_SCHEMA_VERSIONS)}"
+            )
+    elif not any(k in result for k in ("overall", "families")):
+        raise ValueError("results JSON is missing schema_version and overall/families summary")
+
+
+def render_report(result: dict, demo_label: str | None = None) -> str:
+    """Render one results object as a self-contained HTML document."""
+    _validate_results_schema(result)
     families = _families(result)
     verdict, verdict_css = _verdict(result, families)
     target = "Chatbot report" if result.get("target_type") == "chat" else "Agent report"
@@ -989,6 +1006,7 @@ def load_results(path) -> dict:
         ) from None
     if not isinstance(payload, dict):
         raise ValueError(f"results file {source} must contain a JSON object at the top level")
+    _validate_results_schema(payload)
     return payload
 
 
