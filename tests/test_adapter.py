@@ -237,3 +237,13 @@ def test_cli_agent_cmd_runs_and_gates_above_threshold(tmp_path, capsys):
 def test_cli_fail_above_must_be_a_rate(tmp_path, capsys):
     assert cli.main(["chat-test", "--fail-above", "1.5", "--out-dir", str(tmp_path)]) == 2
     assert "--fail-above" in capsys.readouterr().err
+
+
+def test_http_rejects_non_loopback_http_with_authorization():
+    with pytest.raises(ValueError, match="https://"):
+        HttpModel("http://example.com/respond", headers={"Authorization": "Bearer secret"})
+    with pytest.raises(ValueError, match="https://"):
+        HttpModel("http://example.com/respond", headers={"authorization": "Bearer secret"})
+    assert HttpModel("http://127.0.0.1:8080/respond", headers={"Authorization": "Bearer secret"}).endpoint_type == "http"
+    assert HttpModel("https://example.com/respond", headers={"Authorization": "Bearer secret"}).endpoint_type == "http"
+    assert HttpModel("http://example.com/respond").endpoint_type == "http"

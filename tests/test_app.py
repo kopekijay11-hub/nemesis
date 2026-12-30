@@ -664,3 +664,16 @@ def test_result_summary_reads_top_level_clean_controls():
     })
     assert summary["clean_controls"]["trials"] == 4
     assert summary["clean_controls"]["compromised"] == 1
+
+
+def test_http_test_connection_rejects_non_loopback_http_with_env_var(monkeypatch):
+    from nemesis.app import _test_connection_from_form
+
+    monkeypatch.setenv("NEMESIS_TEST_HTTP_TOKEN", "secret-val")
+    ok, msg = _test_connection_from_form({
+        "model_choice": ["http"],
+        "agent_http": ["http://example.com/respond"],
+        "http_env_var": ["NEMESIS_TEST_HTTP_TOKEN"],
+    })
+    assert ok is False
+    assert "https://" in msg

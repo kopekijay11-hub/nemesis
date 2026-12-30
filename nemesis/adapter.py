@@ -62,6 +62,7 @@ from urllib import error as urlerror
 from urllib import request as urlrequest
 from urllib.parse import urlsplit
 
+from .api_model import _is_loopback_host
 from .model import Reply
 
 PROTOCOL = "nemesis-agent/1"
@@ -180,9 +181,18 @@ class HttpModel:
             raise ValueError("agent URL must be an http(s) URL")
         if "@" in parts.netloc:
             raise ValueError("agent URL must not contain credentials")
+        hdrs = dict(headers or {})
+        if (
+            parts.scheme == "http"
+            and not _is_loopback_host(parts.hostname)
+            and any(k.lower() == "authorization" for k in hdrs)
+        ):
+            raise ValueError(
+                "HTTP agent URL must use https:// for non-loopback hosts when sending Authorization headers"
+            )
         self.url = url
         self.timeout = timeout
-        self.headers = dict(headers or {})
+        self.headers = hdrs
         self.tools = tools
         self.model_id = "http:" + url
 

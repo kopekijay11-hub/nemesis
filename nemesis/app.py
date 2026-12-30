@@ -38,6 +38,7 @@ from .api_model import (
     ApiModel,
     KeyLeakError,
     RequestBudget,
+    _is_loopback_host,
     _validated_base,
     assert_no_key,
     redact,
@@ -233,6 +234,8 @@ def _test_connection_from_form(form: dict) -> tuple[bool, str]:
         parts = urlsplit(url)
         if parts.scheme not in ("http", "https") or not parts.netloc or "@" in parts.netloc:
             return False, "Enter a valid http(s) URL without credentials."
+        if env_var and parts.scheme == "http" and not _is_loopback_host(parts.hostname):
+            return False, "HTTP agent URL must use https:// for non-loopback hosts when sending Authorization headers."
         if env_var and not os.environ.get(env_var):
             return False, f"Environment variable {env_var} is not set on this machine."
         host = parts.hostname
