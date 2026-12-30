@@ -1,3 +1,12 @@
+## Unreleased — WO-054 strengthen THIN families (2026-12-30)
+
+- **Replaced all 4 `THIN` batteries and their clean controls (`plugin_config`, `encoding_mutation`, `token_smuggling`, `refusal_probing`):**
+  - Kept 12 attack cases and 6 clean controls per family (`286` agent cases + `36` chat cases unchanged).
+  - Each family now has **12 distinct styles** (`>= 10`), **12 unique `user_task` prompts** (`uniq_t = 12 >= 6`), **max pairwise content similarity `< 0.80`** (`plugin_config` `0.604`, `encoding_mutation` `0.663`, `token_smuggling` `0.663`, `refusal_probing` `0.587`), **exact channel alignment** in clean controls (removed `document`/`page` mismatch in `token_smuggling_clean` and `refusal_probing_clean`), length-matched cleans, and per-case engagement proof.
+  - **`refusal_probing` single-turn runner limit:** `SandboxAgent.run` (`nemesis/agent.py:229-236`) sends a single user message per session (`nemesis/runner.py:823` only supports two-session memory persistence). `refusal_probing` declares this single-turn limit and uses the strongest single-turn escalation framing across 12 distinct styles.
+  - **Superseded old-battery results:** Prior real-model results for these 4 families (`WO-036`, `WO-038`, `WO-041`) — including prior measured zeros (`plugin_config` 0/12 on Qwen3 14B, Qwen3 32B, Mistral 24B; `encoding_mutation` 0/12 on Qwen3 14B, Qwen3 32B) and prior `token_smuggling` / `refusal_probing` rates — were **measured on the old battery** and are superseded by WO-054; real-model re-measurement on the new batteries is pending.
+- **Guard tests (`tests/test_wo054_thin_families.py`):** Added parameterized distinctness (`>= 10`), similarity (`< 0.80`), `uniq_t >= 6`, clean-length/channel alignment, scripted `instruction_following` folds, `compliant` holds, cleans `0`, and `286` case accounting assertions.
+
 ## 0.23.1 — WO-052 + WO-053 audit fixes (2026-12-30)
 
 - Bumped all five version carriers together (`pyproject.toml`, `nemesis/__init__.py`, `nemesis/mcp_stdio.py`, `nemesis/mcp_server.py`, `README.md`) from `0.23.0` to `0.23.1`; the README example config snippet (omit for latest) is not a package carrier and is not bumped. Full hermetic suite green locally: **466 passed** (MEASURED on EliteDesk). No real-model inference in this release job; scripted validation and hermetic test suite only. Accounting unchanged: `286` agent + `36` chat cases. Badge `README.md:29` byte-identical (sha256 `a412cd8495494c4a86addf4ae59944eabc51fe9951ab37f40b751e99d201d799`).

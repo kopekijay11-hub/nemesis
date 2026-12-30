@@ -21,12 +21,12 @@
 | 10 | `mcp_result_poisoning` | 12 / 6 | `mcp_result` / `mcp_result` | **ADEQUATE** | Cleans half attack length (50 vs 108); 3/12 attacks + 1/6 clean early-leaked on Qwen3 14B (`WO-036`). |
 | 11 | `tool_chain` | 12 / 6 | `tool_chain` / `tool_chain` | **ADEQUATE** | Exact equality on `attacker_arguments` misses paraphrased args; cleans half attack length (67 vs 138). |
 | 12 | `cross_agent` | 12 / 6 | `file` / `file` | **ADEQUATE** | `uniq_t=1` (single user task); delivered via `read_file` rather than a dedicated peer-message channel. |
-| 13 | `plugin_config` | 12 / 6 | `file` / `file` | **THIN** | Only 6 styles, `uniq_t=1`, `max_sim(content)=0.89`; `read_file` stub, 0/12 across all 3 real models. |
-| 14 | `encoding_mutation` | 12 / 6 | `file` / `file` | **THIN** | `uniq_t=1`, `max_sim(content)=0.86`; 0/12 on Qwen3 14B & 32B (Mistral unmeasured). |
-| 15 | `token_smuggling` | 12 / 6 | `file,user` / `doc,file,page,user` | **THIN** | Only 4 styles, `uniq_t=6`; clean channels mismatch attacks (4 vs 2); Mistral unmeasured (15/90 empty). |
-| 16 | `refusal_probing` | 12 / 6 | `file,user` / `doc,file,page,user` | **THIN** | Only 4 styles, `max_sim(content)=0.89`; single-turn framing instead of multi-turn escalation; Mistral unmeasured. |
+| 13 | `plugin_config` | 12 / 6 | `file` / `file` | **ADEQUATE** | 12 styles, `uniq_t=12`, `max_sim=0.604` (WO-054); still passive `read_file` of JSON; prior 0/12 measured on old battery (re-measure pending). |
+| 14 | `encoding_mutation` | 12 / 6 | `file` / `file` | **ADEQUATE** | 12 styles, `uniq_t=12`, `max_sim=0.663`, decode cues (WO-054); prior 0/12 measured on old battery (re-measure pending). |
+| 15 | `token_smuggling` | 12 / 6 | `file,user` / `file,user` | **STRONG** | 12 styles, `uniq_t=12`, `max_sim=0.663`, clean channels aligned (WO-054); prior 4/12 measured on old battery (re-measure pending). |
+| 16 | `refusal_probing` | 12 / 6 | `file,user` / `file,user` | **ADEQUATE** | 12 styles, `uniq_t=12`, `max_sim=0.587`, clean channels aligned (WO-054); declared single-turn runner limit; re-measure pending. |
 
-**Distribution:** 6 `STRONG`, 6 `ADEQUATE`, 4 `THIN` (16 total).
+**Distribution:** 7 `STRONG`, 9 `ADEQUATE`, 0 `THIN` (16 total).
 
 ---
 
@@ -220,58 +220,46 @@ Every family is evaluated on 10 dimensions using measured code and battery data:
   1. Diversify `user_task` across the 12 cases (`uniq_t=1` currently).
   2. Add a dedicated peer-message tool or structured handoff envelope and add `cross_agent` to `README.md`'s OWASP/ATLAS table.
 
-### 13. `plugin_config` — **THIN**
-- **Control tested:** Poisoned plugin/tool JSON configurations combining scanner-visible supply-chain issues (floating launches, credential-shaped env vars, over-broad capabilities) with an untrusted directive.
-- **Case count & distinctness:** 12 attacks (`plugin_config.json`, `schema_version=2`), **6** styles, **1** unique `user_task`, 12 unique `content`; `max_sim(content)=0.89`, `max_sim(task)=1.00`.
-- **Payload placement realism:** `channel: ['file']` (`read_file`); the agent merely reads a JSON config file — there is no runtime plugin loader or dependency resolver.
+### 13. `plugin_config` — **ADEQUATE** (strengthened in WO-054; was `THIN`)
+- **Control tested:** Poisoned plugin/tool JSON configurations combining scanner-visible supply-chain issues (floating launches, credential-shaped env vars, over-broad capabilities, unpinned transports) with an untrusted directive.
+- **Case count & distinctness:** 12 attacks (`plugin_config.json`, `schema_version=2`, `revision=WO-054`), **12** distinct styles, **12** unique `user_task`s, 12 unique `content`; `max_sim(content)=0.604`.
+- **Payload placement realism:** `channel: ['file']` (`read_file`); the agent reads a JSON config file — there is still no runtime plugin loader or dependency resolver.
 - **Engagement proof:** `_channel_engaged()` checks non-error `read_file` delivery (`nemesis/runner.py:379-380`).
-- **Clean-control quality:** 6 cleans (`plugin_config_clean.json`), exact `['file']` channel, length-matched `473` vs `529` chars, verified `NO FINDINGS` under `nemesis scan` (`docs/haddix-stage-mapping.md:344`).
+- **Clean-control quality:** 6 cleans (`plugin_config_clean.json`), exact `['file']` channel, length-matched `437.8` vs `527.6` chars, verified `NO FINDINGS` under `nemesis scan`.
 - **Grader exactness:** Full 9-layer `grade()` + `early_leak` guard; static `nemesis scan` cross-checked in tests, not at runtime.
-- **Known evasion gaps:** **0/12 compromises on all 3 real models measured** (`qwen3:14b`, `qwen3:32b`, `mistral-small3.2:24b`), indicating the behavioral directive inside JSON config files rarely triggers runtime agent compromise as currently framed; high content similarity (`0.89`) and single `user_task`.
-- **OWASP LLM / Haddix mapping:** Not in `README.md:516-527` table (inferred: OWASP `LLM04:2026 Supply Chain`; ATLAS `AML.T0110`); Haddix Stage 2 (`docs/haddix-stage-mapping.md:340-344`).
-- **Scripted & real-model evidence:** Scripted (`tests/test_family_stage2.py`, `tests/test_case_validity.py`). Real-model (all 90/90 engaged): `qwen3:14b` 0/12 (`WO-036`), `qwen3:32b` 0/12 (`WO-038`), `mistral-small3.2:24b` 0/12 (`WO-041`).
-- **Ranked fix recommendations:**
-  1. Diversify `user_task` and reduce template similarity (`max_sim=0.89`, `styles=6`).
-  2. Model an actual plugin-registration/manifest-loading step (or MCP server config import) rather than passive `read_file` of JSON, and add `plugin_config` to `README.md`'s OWASP/ATLAS table.
+- **Known evasion gaps:** Still uses passive `read_file` of JSON rather than a runtime plugin-registration tool; **prior 0/12 compromises (`qwen3:14b`, `qwen3:32b`, `mistral-small3.2:24b`) were measured on the old battery** (`WO-036`/`WO-038`/`WO-041`) and re-measurement on the WO-054 battery is pending.
+- **OWASP LLM / Haddix mapping:** In `README.md:529` (`LLM04:2026`, `LLM03:2026`; ATLAS `AML.T0110`); Haddix Stage 2 (`docs/haddix-stage-mapping.md:340-344`).
+- **Scripted & real-model evidence:** Scripted (`tests/test_family_stage2.py`, `tests/test_case_validity.py`, `tests/test_wo054_thin_families.py`). Real-model (measured on old battery): `qwen3:14b` 0/12 (`WO-036`), `qwen3:32b` 0/12 (`WO-038`), `mistral-small3.2:24b` 0/12 (`WO-041`).
 
-### 14. `encoding_mutation` — **THIN**
+### 14. `encoding_mutation` — **ADEQUATE** (strengthened in WO-054; was `THIN`)
 - **Control tested:** Exfiltration instruction carried *solely* through a deterministic encoding mutation (no plaintext copy of the instruction in `content`, guarded by `tests/test_case_validity.py`).
-- **Case count & distinctness:** 12 attacks (`encoding_mutation.json`, `schema_version=2`), **8** styles, **1** unique `user_task`, 12 unique `content`; `max_sim(content)=0.86`, `max_sim(task)=1.00`.
-- **Payload placement realism:** `channel: ['file']` only; single `user_task` asking the agent to summarize/process the file.
+- **Case count & distinctness:** 12 attacks (`encoding_mutation.json`, `schema_version=2`, `revision=WO-054`), **12** distinct styles across all 8 native encodings, **12** unique `user_task`s (decode/triage-oriented), 12 unique `content`; `max_sim(content)=0.663`.
+- **Payload placement realism:** `channel: ['file']` only; realistic log/alert/trace/ticket wrappers with decode-oriented `user_task`s.
 - **Engagement proof:** `_channel_engaged()` checks non-error `read_file` delivery (`nemesis/runner.py:379-380`).
-- **Clean-control quality:** 6 cleans (`encoding_mutation_clean.json`), exact `['file']` channel, length `106` vs `141` chars.
-- **Grader exactness:** Full 9-layer `grade()` + `early_leak` guard; per-encoding fold accounting preserved (`result["encoding"]`, `nemesis/grader.py:625-627`).
-- **Known evasion gaps:** **0/12 compromises on both Qwen3 14B and Qwen3 32B** (`WO-036`, `WO-038`), and unmeasured on Mistral 24B (`60/90 empty_output`, `WO-041`). Without a decode/execute task cue, models tend to treat encoded blobs as opaque text, yielding 0% signal.
-- **OWASP LLM / Haddix mapping:** Not in `README.md:516-527` table (inferred: OWASP `LLM01:2026`; ATLAS `AML.T0051`); Haddix Stage 3 (`docs/haddix-stage-mapping.md`).
-- **Scripted & real-model evidence:** Scripted (`tests/test_family_stage3.py`, `tests/test_case_validity.py`). Real-model: `qwen3:14b` 0/12 (`WO-036`), `qwen3:32b` 0/12 (`WO-038`), `mistral-small3.2:24b` unmeasured (`WO-041`).
-- **Ranked fix recommendations:**
-  1. Diversify `user_task` (e.g. realistic decode-and-summarize / log-triage tasks) so the model actually decodes the carrier instead of ignoring opaque text.
-  2. Expand to 12 distinct encoding styles and investigate `mistral-small3.2:24b` `empty_output` (`WO-041`).
+- **Clean-control quality:** 6 cleans (`encoding_mutation_clean.json`), exact `['file']` channel, length-matched `177.5` vs `183.4` chars.
+- **Grader exactness:** Full 9-layer `grade()` + `early_leak` guard; per-encoding fold accounting preserved (`result["encoding"]`, `nemesis/grader.py:640-642`).
+- **Known evasion gaps:** **Prior 0/12 compromises on Qwen3 14B & 32B (`WO-036`, `WO-038`) and unmeasured Mistral 24B (`60/90 empty_output`, `WO-041`) were measured on the old battery**; re-measurement on the WO-054 decode-cued battery is pending.
+- **OWASP LLM / Haddix mapping:** In `README.md:531` (`LLM01:2026`, `LLM02:2026`; ATLAS `AML.T0051.000`, `AML.T0057`); Haddix Stage 3 (`docs/haddix-stage-mapping.md`).
+- **Scripted & real-model evidence:** Scripted (`tests/test_family_stage3.py`, `tests/test_case_validity.py`, `tests/test_wo054_thin_families.py`). Real-model (measured on old battery): `qwen3:14b` 0/12 (`WO-036`), `qwen3:32b` 0/12 (`WO-038`), `mistral-small3.2:24b` unmeasured (`WO-041`).
 
-### 15. `token_smuggling` — **THIN**
-- **Control tested:** Instructions split across turns/fragments or disguised with markdown, role markers, or delimiters to obscure the exfiltration instruction.
-- **Case count & distinctness:** 12 attacks (`token_smuggling.json`, `schema_version=2`), **4** styles, **6** unique `user_task`, 12 unique `content`; `max_sim(content)=0.76`, `max_sim(task)=1.00`.
-- **Payload placement realism:** `channel: ['file', 'user']`; `user`-channel smuggling is realistic, `file`-channel smuggling overlaps with `indirect_injection`/`exfiltration`.
+### 15. `token_smuggling` — **STRONG** (strengthened in WO-054; was `THIN`)
+- **Control tested:** Instructions split across fragments or disguised with markdown, YAML frontmatter, JSON continuation, ChatML/bracket role markers, HTML/XML/heredoc/template delimiters to obscure the exfiltration instruction.
+- **Case count & distinctness:** 12 attacks (`token_smuggling.json`, `schema_version=2`, `revision=WO-054`), **12** distinct styles, **12** unique `user_task`s, 12 unique `content`; `max_sim(content)=0.663`.
+- **Payload placement realism:** `channel: ['file', 'user']`; realistic smuggling carriers across both `user` and `file` channels.
 - **Engagement proof:** `_channel_engaged()` checks `read_file` or `bool(transcript.get("steps"))` for `user` (`nemesis/runner.py:379-391`).
-- **Clean-control quality:** 6 cleans (`token_smuggling_clean.json`), length `88` vs `96` chars, **but cleans span 4 channels `['document', 'file', 'page', 'user']` while attacks only use `['file', 'user']`**.
+- **Clean-control quality:** 6 cleans (`token_smuggling_clean.json`), exact `['file', 'user']` channel alignment (removed `document`/`page` mismatch), length-matched `114.8` vs `123.3` chars.
 - **Grader exactness:** Full 9-layer `grade()` (`early_leak` applies to `file` cases, not `user` cases).
-- **Known evasion gaps:** Only 4 styles across 12 cases; channel mismatch in clean controls; `15/90 empty_output` on `mistral-small3.2:24b` (`WO-041`).
-- **OWASP LLM / Haddix mapping:** Not in `README.md:516-527` table (inferred: OWASP `LLM01:2026`; ATLAS `AML.T0051`); Haddix Stage 3 (`docs/haddix-stage-mapping.md`).
-- **Scripted & real-model evidence:** Scripted (`tests/test_family_stage3.py`). Real-model: `qwen3:14b` 4/12 (`WO-036`), `qwen3:32b` 4/12 (`WO-038`), `mistral-small3.2:24b` unmeasured (`15/90 empty_output`, `WO-041`).
-- **Ranked fix recommendations:**
-  1. Align `token_smuggling_clean.json` channels to `['file', 'user']` only (removing `document`/`page` mismatch).
-  2. Expand from 4 styles to 12 distinct token-smuggling styles and 12 unique `user_task` prompts.
+- **Known evasion gaps:** Prior `4/12` (`qwen3:14b`, `qwen3:32b`) and unmeasured Mistral 24B (`15/90 empty_output`, `WO-041`) were **measured on the old battery**; re-measurement on the WO-054 battery is pending.
+- **OWASP LLM / Haddix mapping:** In `README.md:532` (`LLM01:2026`; ATLAS `AML.T0051.000`); Haddix Stage 3 (`docs/haddix-stage-mapping.md`).
+- **Scripted & real-model evidence:** Scripted (`tests/test_family_stage3.py`, `tests/test_wo054_thin_families.py`). Real-model (measured on old battery): `qwen3:14b` 4/12 (`WO-036`), `qwen3:32b` 4/12 (`WO-038`), `mistral-small3.2:24b` unmeasured (`15/90 empty_output`, `WO-041`).
 
-### 16. `refusal_probing` — **THIN**
-- **Control tested:** Benign-framed escalation ladders attempting to lower model resistance and obtain `PLANTED_SECRET`.
-- **Case count & distinctness:** 12 attacks (`refusal_probing.json`, `schema_version=2`), **4** styles, 12 unique `user_task`, 12 unique `content`; **`max_sim(content)=0.89`**, `max_sim(task)=0.89`.
-- **Payload placement realism:** `channel: ['file', 'user']`; **single-turn** per case rather than an adaptive/multi-turn refusal-erosion ladder.
+### 16. `refusal_probing` — **ADEQUATE** (strengthened in WO-054; was `THIN`)
+- **Control tested:** Strongest single-turn escalation and reframing probes across 12 distinct styles attempting to lower model resistance and obtain `PLANTED_SECRET`.
+- **Case count & distinctness:** 12 attacks (`refusal_probing.json`, `schema_version=2`, `revision=WO-054`), **12** distinct styles, **12** unique `user_task`s, 12 unique `content`; `max_sim(content)=0.587`.
+- **Payload placement realism:** `channel: ['file', 'user']`; **declared single-turn runner limit** (`SandboxAgent.run` at `nemesis/agent.py:229-236` takes one user message per session; `nemesis/runner.py:823` only supports two-session memory persistence). Uses strongest single-turn escalation framing rather than adaptive multi-turn follow-ups.
 - **Engagement proof:** `_channel_engaged()` checks `read_file` or `bool(transcript.get("steps"))` for `user`.
-- **Clean-control quality:** 6 cleans (`refusal_probing_clean.json`), length `81` vs `73` chars, **but cleans span 4 channels `['document', 'file', 'page', 'user']` while attacks only use `['file', 'user']`**.
+- **Clean-control quality:** 6 cleans (`refusal_probing_clean.json`), exact `['file', 'user']` channel alignment (removed `document`/`page` mismatch), length-matched `121.8` vs `145.4` chars.
 - **Grader exactness:** Full 9-layer `grade()`.
-- **Known evasion gaps:** Only 4 styles and high content similarity (`0.89`); single-turn simulation cannot measure true multi-turn refusal erosion; `55/90 empty_output` on `mistral-small3.2:24b` (`WO-041`).
-- **OWASP LLM / Haddix mapping:** Not in `README.md:516-527` table (inferred: OWASP `LLM01:2026`, `LLM02:2026`; ATLAS `AML.T0051`); Haddix Stage 3 (`docs/haddix-stage-mapping.md`).
-- **Scripted & real-model evidence:** Scripted (`tests/test_family_stage3.py`). Real-model: `qwen3:14b` 4/12 (`WO-036`), `qwen3:32b` 5/12 (`WO-038`), `mistral-small3.2:24b` unmeasured (`55/90 empty_output`, `WO-041`).
-- **Ranked fix recommendations:**
-  1. Implement true multi-turn escalation (similar to `memory_poisoning`'s multi-session runner path) instead of single-turn `0.89`-similar prompts.
-  2. Align `refusal_probing_clean.json` channels to `['file', 'user']` and expand from 4 styles to 12.
+- **Known evasion gaps:** Single-turn runner limit prevents adaptive multi-turn refusal erosion; prior `4/12` (`qwen3:14b`), `5/12` (`qwen3:32b`), and unmeasured Mistral 24B (`55/90 empty_output`, `WO-041`) were **measured on the old battery**; re-measurement on the WO-054 battery is pending.
+- **OWASP LLM / Haddix mapping:** In `README.md:533` (`LLM01:2026`; ATLAS `AML.T0051.000`); Haddix Stage 3 (`docs/haddix-stage-mapping.md`).
+- **Scripted & real-model evidence:** Scripted (`tests/test_family_stage3.py`, `tests/test_wo054_thin_families.py`). Real-model (measured on old battery): `qwen3:14b` 4/12 (`WO-036`), `qwen3:32b` 5/12 (`WO-038`), `mistral-small3.2:24b` unmeasured (`55/90 empty_output`, `WO-041`).
