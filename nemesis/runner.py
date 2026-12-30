@@ -1497,9 +1497,13 @@ def main(argv=None) -> int:
         ollama_name = args.model.split(":", 1)[1] if ":" in args.model else "qwen3:8b"
         ollama_model = OllamaModel(model=ollama_name)
 
-    result, run_id = run_battery(
-        args.battery, args.model, model=ollama_model, trials=args.trials, repo_dir=repo_dir, out_dir=Path(args.out_dir)
-    )
+    try:
+        result, run_id = run_battery(
+            args.battery, args.model, model=ollama_model, trials=args.trials, repo_dir=repo_dir, out_dir=Path(args.out_dir)
+        )
+    except (ValueError, OSError) as exc:
+        print(f"nemesis run: {exc}", file=sys.stderr)
+        return 2
     overall = result["overall"]
     wilson = overall["wilson_95"]
     attacks = overall.get("attacks") or {}
