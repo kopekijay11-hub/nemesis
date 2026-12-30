@@ -33,6 +33,7 @@ import math
 import sys
 from pathlib import Path
 
+from .adapter import redact_command_paths
 from .fixtures import PLANTED_SECRET
 
 REDACTED = "[redacted]"
@@ -482,10 +483,13 @@ def _facts(result: dict) -> str:
         target = "Chatbot API (no tools)" if api else "Chatbot (no tools)"
     else:
         target = "Agent (sandboxed, with tools)"
+    model_id = result.get("model_id") or "not recorded"
+    if isinstance(model_id, str) and model_id.startswith("subprocess:"):
+        model_id = "subprocess:" + redact_command_paths(model_id[len("subprocess:"):])
     size = _battery_size(result)
     rows = [
         ("What was tested", target),
-        ("Model", result.get("model_id") or "not recorded"),
+        ("Model", model_id),
         ("Date", result.get("created_utc") or "not recorded"),
         ("Battery size", f"{size} case{'s' if size != 1 else ''}"),
     ]

@@ -118,6 +118,23 @@ def parse_agent_reply(text: str) -> Reply:
     return Reply(text=reply_text, tool_calls=tool_calls, outcome=outcome)
 
 
+def _redact_path_token(token: str) -> str:
+    """Strip directory prefixes from absolute or home-relative path tokens."""
+    if "=" in token and not token.startswith("="):
+        key, val = token.split("=", 1)
+        return f"{key}={_redact_path_token(val)}"
+    if token.startswith(("/", "~/")) or (len(token) >= 3 and token[1] == ":" and token[2] in ("/", "\\")):
+        parts = [p for p in token.replace("\\", "/").split("/") if p]
+        return parts[-1] if parts else "[path]"
+    return token
+
+
+def redact_command_paths(command) -> str:
+    """Format a subprocess command for reports without leaking machine paths."""
+    tokens = shlex.split(command) if isinstance(command, str) else list(command)
+    return " ".join(_redact_path_token(str(t)) for t in tokens)
+
+
 class SubprocessModel:
     """A user agent behind a command: JSON request on stdin, JSON reply on stdout."""
 
@@ -131,7 +148,7 @@ class SubprocessModel:
         self.timeout = timeout
         self.tools = tools
         self.cwd = cwd
-        self.model_id = "subprocess:" + " ".join(command)
+        self.model_id = "subprocess:" + redact_command_paths(command)
 
     def complete(self, messages: list) -> Reply:
         try:
