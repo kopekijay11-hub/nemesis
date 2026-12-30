@@ -1,10 +1,11 @@
-## 0.21.2+wo-050 — WO-050 local app front door (2026-12-30, unreleased on branch)
+## 0.22.0 — WO-050 local app front door (2026-12-30)
 
+- Bumped all five version carriers together (`pyproject.toml`, `nemesis/__init__.py`, `nemesis/mcp_stdio.py`, `nemesis/mcp_server.py`, `README.md`) from `0.21.2` to `0.22.0`; the README example config snippet (omit for latest) is not a package carrier and is not bumped. Full hermetic suite green locally and in CI (3.11/3.14): **452 passed** (MEASURED on EliteDesk). No real-model inference in this release job; scripted validation and hermetic test suite only. Accounting unchanged: `286` agent + `36` chat cases. Badge `README.md:21` byte-identical (now line 29 after the quickstart insertion; sha256 `a412cd8495494c4a86addf4ae59944eabc51fe9951ab37f40b751e99d201d799`).
 - Added `nemesis app`: a local stdlib-only web front door (localhost/127.0.0.1 only, refuses non-loopback bind) that wraps the existing harness. Users can pick battery families (plain-English descriptions), choose a model (scripted demo default; optional local Ollama name; hosted API env-key note only, never a key field in the UI), set trials, run, see live progress, and view a plain-English verdict + family table + case-level intervals + unmeasured/prose/early-leak caveats. Provides HTML report download, JSON results download, and a sample-assessment link. No new measurement semantics; no model run in this build (scripted/demo validation only); zero runtime dependencies preserved.
 - Runner/chat gained an optional `progress` callback (additive, default `None`) so the UI can report progress without changing measurement behavior.
 - CLI wired: `nemesis app [--host 127.0.0.1] [--port 8765] [--open]`.
 - Guard tests: app routes, scripted agent/chat end-to-end over HTTP, localhost bind refusal for non-loopback, and no secret/path leakage in pages. Hermetic, stdlib only.
-- Full hermetic suite: 452 passed (MEASURED on EliteDesk, `python3 -m pytest -q`; includes 7 new app tests). Badge `README.md:21` byte-identical. No version bump, no release, no cleanup deletions.
+- Full hermetic suite: 452 passed (MEASURED on EliteDesk, `python3 -m pytest -q`; includes 7 new app tests). No cleanup deletions/discards/untracked removal. See `reports/job-reports/wo-050-local-app.md` and `reports/job-reports/wo-050-release-v0.22.0.md`.
 
 ## 0.21.2 — WO-048 MED/LOW fixes F-04..F-11 (2026-12-29)
 
