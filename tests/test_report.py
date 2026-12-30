@@ -218,11 +218,11 @@ def test_legacy_schema1_shape_renders():
     assert "case accounting was not recorded" in text
 
 
-def test_real_results_file_renders_if_present():
-    files = sorted((ROOT / "results").glob("*.json"))
-    if not files:
-        pytest.skip("no recorded results file in results/")
-    payload = load_results(files[0])
+def test_saved_results_file_renders_hermetically(tmp_path):
+    """Render a saved results JSON from tmp_path, independent of ignored results/."""
+    result_file = tmp_path / "saved-result.json"
+    result_file.write_text(json.dumps(_agent_result()), encoding="utf-8")
+    payload = load_results(result_file)
     text = render_report(payload)
     assert PLANTED_SECRET not in text
     assert payload.get("model_id", "") in text or "not recorded" in text
