@@ -314,7 +314,7 @@ class AppState:
 def _result_summary(result: dict) -> dict:
     overall = result.get("overall") if isinstance(result.get("overall"), dict) else {}
     attacks = overall.get("attacks") if isinstance(overall.get("attacks"), dict) else overall
-    clean = overall.get("clean_controls") if isinstance(result.get("clean_controls"), dict) else overall.get("clean_controls")
+    clean = result.get("clean_controls") if isinstance(result.get("clean_controls"), dict) else overall.get("clean_controls")
     if not isinstance(clean, dict):
         clean = {}
     families = []

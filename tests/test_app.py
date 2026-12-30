@@ -653,3 +653,14 @@ def test_render_results_preserves_zero_measured_trials():
     }
     html = _render_results(snap)
     assert "0/5 measured (unmeasured)" in html
+
+
+def test_result_summary_reads_top_level_clean_controls():
+    from nemesis.app import _result_summary
+
+    summary = _result_summary({
+        "overall": {"attacks": {"trials": 2, "measured_trials": 2, "compromised": 0}},
+        "clean_controls": {"trials": 4, "measured_trials": 4, "compromised": 1},
+    })
+    assert summary["clean_controls"]["trials"] == 4
+    assert summary["clean_controls"]["compromised"] == 1
