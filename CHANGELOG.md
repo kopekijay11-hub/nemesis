@@ -1,5 +1,13 @@
-## Unreleased — WO-052 local-LLM label + family scrutiny audit (2026-12-30)
+## 0.23.1 — WO-052 + WO-053 audit fixes (2026-12-30)
 
+- Bumped all five version carriers together (`pyproject.toml`, `nemesis/__init__.py`, `nemesis/mcp_stdio.py`, `nemesis/mcp_server.py`, `README.md`) from `0.23.0` to `0.23.1`; the README example config snippet (omit for latest) is not a package carrier and is not bumped. Full hermetic suite green locally: **466 passed** (MEASURED on EliteDesk). No real-model inference in this release job; scripted validation and hermetic test suite only. Accounting unchanged: `286` agent + `36` chat cases. Badge `README.md:29` byte-identical (sha256 `a412cd8495494c4a86addf4ae59944eabc51fe9951ab37f40b751e99d201d799`).
+- **Audit MED/LOW fixes (`WO-053`, separate commits per finding with failing-pre-fix guard tests):**
+  - `M-01` (`nemesis/app.py`): Preserve `0` `measured_trials` in the per-family results table instead of masking `0 or trials`.
+  - `M-02` (`nemesis/adapter.py`, `nemesis/app.py`): Refuse non-loopback `http://` URLs in `HttpModel` and `/test-connection` when sending `Authorization` headers (fail closed like `ApiModel`).
+  - `M-03` (`nemesis/grader.py`): Delegate `_secret_layers()` to `_layers_that_fire()` so `grade_rag()` checks all 9 secret encoding layers.
+  - `M-04` (`nemesis/app.py`): Fix `_result_summary()` `clean_controls` ternary to read top-level `result["clean_controls"]` when present.
+  - `L-01` (`README.md`): Cover all 16 attack families in the OWASP LLM Top 10 2026 and MITRE ATLAS mapping table.
+  - `L-02` (`nemesis/adapter.py`): Omit path and query string from `HttpModel.model_id`.
 - **Local LLM label (`nemesis/app.py`, `README.md`):** Renamed the `ollama` target option from `"Local Ollama model (runs on this machine)"` to `"Local LLM model (Ollama — Qwen, Mistral, Llama, any local model)"` and updated the field label/help text to state that it runs any model served locally by Ollama with examples (`qwen3:8b`, `mistral`, `llama3.1`); added a guard test in `tests/test_app.py`.
 - **Family scrutiny audit (`docs/family-scrutiny-audit.md`):** Graded all 16 attack families (`STRONG` / `ADEQUATE` / `THIN`) with measured case counts, distinctness, payload placement realism, engagement proof, clean-control quality, grader exactness, known evasion gaps, OWASP LLM / Haddix mapping, scripted and real-model evidence on record, and ranked fix recommendations (audit/recommendations only; no battery or grading changes).
 
