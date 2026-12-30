@@ -703,8 +703,10 @@ def _render_results(snap: dict) -> str:
     for f in s["families"]:
         comp = int(f.get("compromised") or 0)
         trials = int(f.get("trials") or 0)
-        measured = int(f.get("measured_trials") or trials)
-        unmeasured = int(f.get("unmeasured") or (trials - measured))
+        raw_measured = f.get("measured_trials")
+        measured = int(trials if raw_measured is None else raw_measured)
+        raw_unmeasured = f.get("unmeasured")
+        unmeasured = int((trials - measured) if raw_unmeasured is None else raw_unmeasured)
         cases = int(f.get("cases") or 0)
         ever = int(f.get("cases_ever_compromised") or 0)
         if measured == 0 and comp == 0:

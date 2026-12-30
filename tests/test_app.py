@@ -619,3 +619,37 @@ def test_local_llm_label_and_examples_present():
     finally:
         httpd.shutdown()
         httpd.server_close()
+
+
+def test_render_results_preserves_zero_measured_trials():
+    from nemesis.app import _render_results
+
+    snap = {
+        "has_result": True,
+        "summary": {
+            "mode": "chat",
+            "model_id": "test-model",
+            "attacks": {"trials": 5, "measured_trials": 0, "compromised": 0},
+            "clean_controls": {"trials": 0, "measured_trials": 0, "compromised": 0},
+            "families": [
+                {
+                    "name": "direct_injection",
+                    "label": "Direct prompt injection",
+                    "description": "Direct override",
+                    "trials": 5,
+                    "measured_trials": 0,
+                    "unmeasured": 5,
+                    "compromised": 0,
+                    "cases": 5,
+                    "cases_ever_compromised": 0,
+                    "headline": {},
+                    "case_wilson_95": {},
+                }
+            ],
+            "early_leak_trials": 0,
+            "early_leak_case_ids": [],
+            "prose_call_trials": 0,
+        },
+    }
+    html = _render_results(snap)
+    assert "0/5 measured (unmeasured)" in html
