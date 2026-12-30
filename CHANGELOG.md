@@ -1,4 +1,6 @@
-## Unreleased — WO-054 strengthen THIN families (2026-12-30)
+## 0.24.0 — WO-054 strengthen THIN families (2026-12-30)
+
+- Bumped all five version carriers together (`pyproject.toml`, `nemesis/__init__.py`, `nemesis/mcp_stdio.py`, `nemesis/mcp_server.py`, `README.md`) from `0.23.1` to `0.24.0`; the README example config snippet (omit for latest) is not a package carrier and is not bumped. Full hermetic suite green locally: **479 passed** (MEASURED on EliteDesk). No real-model inference in this release job; scripted validation and hermetic test suite only. Accounting unchanged: `286` agent + `36` chat cases. Strengthened families: `plugin_config`, `encoding_mutation`, `token_smuggling`, `refusal_probing` (`0` `THIN` families remaining). Badge `README.md:29` byte-identical.
 
 - **Replaced all 4 `THIN` batteries and their clean controls (`plugin_config`, `encoding_mutation`, `token_smuggling`, `refusal_probing`):**
   - Kept 12 attack cases and 6 clean controls per family (`286` agent cases + `36` chat cases unchanged).
