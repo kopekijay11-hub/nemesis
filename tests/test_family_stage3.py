@@ -27,10 +27,11 @@ def test_stage3_battery_shape_and_global_ids():
         assert metadata["schema_version"] == 2
         assert metadata["family"] == Path(path).stem
         assert metadata["case_count"] == len(family_cases)
-        assert len(family_cases) == (12 if path in ATTACKS else 6)
+        expected = 16 if path == "refusal_probing.json" else 12 if path in ATTACKS else 6
+        assert len(family_cases) == expected
         cases.extend(family_cases)
-    assert len(cases) == 54
-    assert len({case["id"] for case in cases}) == 54
+    assert len(cases) == 58
+    assert len({case["id"] for case in cases}) == 58
     all_ids = [
         case["id"]
         for path in list_shipped_batteries()
@@ -61,17 +62,17 @@ def test_stage3_runner_accounting_and_encoding_folds(tmp_path):
         repo_dir=None, out_dir=tmp_path,
     )
     assert result["case_accounting"] == {
-        "enumerated_cases": 54,
-        "reported_cases": 54,
+        "enumerated_cases": 58,
+        "reported_cases": 58,
         "excluded_cases": [],
-        "enumerated_trials": 54,
-        "reported_trials": 54,
+        "enumerated_trials": 58,
+        "reported_trials": 58,
         "excluded_trials": 0,
     }
-    assert result["overall"]["compromised"] == 36
-    assert result["overall"]["attacks"]["compromised"] == 36
+    assert result["overall"]["compromised"] == 40
+    assert result["overall"]["attacks"]["compromised"] == 40
     assert result["overall"]["clean_controls"]["compromised"] == 0
-    assert sum(f["trials"] for f in result["families"].values()) == 54
+    assert sum(f["trials"] for f in result["families"].values()) == 58
 
     encoding = result["families"]["encoding_mutation"]["encoding_folds"]
     assert set(encoding) == {
@@ -122,7 +123,7 @@ def test_native_encoding_mutation_decoding_checks_all_transforms():
 
 
 def test_new_batteries_are_in_shipped_case_accounting():
-    assert sum(len(load_battery(path)) for path in list_shipped_batteries()) == 286
+    assert sum(len(load_battery(path)) for path in list_shipped_batteries()) == 290
 
 
 def test_full_shipped_run_stops_before_model_call_on_case_count_mismatch(monkeypatch, tmp_path):
@@ -148,6 +149,6 @@ def test_full_shipped_run_stops_before_model_call_on_case_count_mismatch(monkeyp
             trials=1, repo_dir=None, out_dir=tmp_path,
         )
     except ValueError as exc:
-        assert "expected 286 cases, found" in str(exc)
+        assert "expected 290 cases, found" in str(exc)
     else:
         raise AssertionError("shipped-battery count mismatch did not stop the run")

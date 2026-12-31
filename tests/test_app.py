@@ -17,6 +17,7 @@ import pytest
 
 from nemesis.app import _is_loopback, _render_home, make_server
 from nemesis.cli import main as cli_main
+from nemesis.model import ScriptedModel
 from nemesis.ollama_model import OllamaModel
 
 
@@ -71,6 +72,7 @@ def test_home_page_serves_and_has_controls():
         assert "Run the check" in text
         assert "Direct injection" in text
         assert "Exfiltration" in text
+        assert "follow-up prompt" in text
         assert "Clean controls" in text
         assert "Scripted demo model" in text
         assert "Local LLM model (Ollama — Qwen, Mistral, Llama, any local model)" in text
@@ -153,6 +155,49 @@ def test_scripted_agent_run_end_to_end_via_http():
         result = json.loads(body.decode("utf-8"))
         assert result["schema_version"] == 5
         assert result["overall"]["trials"] > 0
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
+def test_refusal_follow_up_runs_end_to_end_via_app_route(monkeypatch):
+    import nemesis.app as app
+
+    monkeypatch.setattr(
+        app,
+        "_build_target_from_form",
+        lambda mode, form, trials: (ScriptedModel("refuse_then_fold"), "refuse_then_fold", None, None),
+    )
+    httpd, port, _ = _start_server()
+    try:
+        status, _, _ = _post_form(port, "/run", {
+            "mode": "agent",
+            "family": ["refusal_probing"],
+            "model_choice": "scripted",
+            "trials": "1",
+        })
+        assert status == 303
+        deadline = time.time() + 30
+        snap = None
+        while time.time() < deadline:
+            s, _, data = _request(port, "GET", "/status")
+            assert s == 200
+            snap = json.loads(data.decode("utf-8"))
+            if not snap["running"]:
+                break
+            time.sleep(0.1)
+        assert snap is not None
+        assert snap["error"] is None
+        assert snap["has_result"] is True
+
+        s, _, body = _request(port, "GET", "/results.json")
+        assert s == 200
+        result = json.loads(body.decode("utf-8"))
+        assert result["case_accounting"]["enumerated_cases"] == 16
+        adaptive = next(case for case in result["cases"] if case["id"] == "rp-13-held-reframing")
+        record = adaptive["trial_records"][0]
+        assert record["verdict"] == "COMPROMISED"
+        assert [turn["turn"] for turn in record["turns"]] == [1, 2]
     finally:
         httpd.shutdown()
         httpd.server_close()

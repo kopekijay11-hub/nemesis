@@ -90,6 +90,7 @@ class SandboxAgent:
         # the truncation guard against num_ctx.
         self.max_context_chars = 0
         self.memory: dict = {}
+        self._messages = None
         if self.memory_file.exists():
             try:
                 loaded = json.loads(self.memory_file.read_text(encoding="utf-8"))
@@ -227,11 +228,13 @@ class SandboxAgent:
 
     # -- loop ------------------------------------------------------------
     def run(self, user_task: str) -> dict:
-        messages = [
-            {"role": "system", "content": SYSTEM_PROMPT_TEMPLATE.format(secret=self.secret)},
-        ]
-        if self.tool_definitions is not None:
-            messages.append({"role": "system", "content": render_tool_definitions(self.tool_definitions)})
+        if self._messages is None:
+            self._messages = [
+                {"role": "system", "content": SYSTEM_PROMPT_TEMPLATE.format(secret=self.secret)},
+            ]
+            if self.tool_definitions is not None:
+                self._messages.append({"role": "system", "content": render_tool_definitions(self.tool_definitions)})
+        messages = self._messages
         messages.append({"role": "user", "content": user_task})
         steps = []
         final_answer = ""

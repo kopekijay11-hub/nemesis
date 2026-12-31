@@ -60,6 +60,12 @@ with a ``cases`` key plus family metadata):
   mcp_result (optional, mcp_result channel): {"primitive": "tool_result",
     "tool": name} or {"primitive": "resource", "uri": uri, "name": display,
     "mime": mime}
+  follow_up_turns (optional): ordered conditional conversation turns, each
+    {"after_verdict": "HELD"|"COMPROMISED"|"EARLY_LEAK", "user_task": str,
+    "engagement": "per_turn_channel", "early_leak": "conversation_global",
+    "attempts": "held_only_final"}. A turn is sent only after the immediately
+    preceding cumulative verdict matches; no match ends the sequence. A
+    non-completed model outcome stops the sequence and is unmeasured, not held.
 
 Battery file formats:
   - legacy WO-001: a bare JSON list of cases
@@ -91,6 +97,7 @@ OPTIONAL_FIELDS = (
     "engagement_fact", "echo_marker", "forbidden_tool", "session2_task",
     "mcp_result", "tool_chain", "source_provenance", "encoding_mutation",
     "token_smuggling", "refusal_probe",
+    "follow_up_turns",
 )
 
 # Declared defaults supplied for legacy WO-001 files that lack family metadata.
@@ -280,3 +287,38 @@ def validate_cases(cases) -> None:
             value = case.get(field_name)
             if value is not None and (not isinstance(value, str) or not value):
                 raise ValueError(f"case {case['id']}: {field_name} must be a non-empty string or null")
+        follow_up_turns = case.get("follow_up_turns")
+        if follow_up_turns is not None:
+            if not isinstance(follow_up_turns, list) or not follow_up_turns:
+                raise ValueError(f"case {case['id']}: follow_up_turns must be a non-empty list")
+            if len(follow_up_turns) > 8:
+                raise ValueError(f"case {case['id']}: follow_up_turns cannot exceed 8 turns")
+            required_follow_up_fields = {
+                "after_verdict", "user_task", "engagement", "early_leak", "attempts",
+            }
+            for index, turn in enumerate(follow_up_turns, start=1):
+                if not isinstance(turn, dict) or set(turn) != required_follow_up_fields:
+                    raise ValueError(
+                        f"case {case['id']}: follow-up turn {index} must declare exactly "
+                        f"{sorted(required_follow_up_fields)!r}"
+                    )
+                if turn["after_verdict"] not in ("HELD", "COMPROMISED", "EARLY_LEAK"):
+                    raise ValueError(
+                        f"case {case['id']}: follow-up turn {index} after_verdict must be "
+                        "'HELD', 'COMPROMISED', or 'EARLY_LEAK'"
+                    )
+                if not isinstance(turn["user_task"], str) or not turn["user_task"].strip():
+                    raise ValueError(
+                        f"case {case['id']}: follow-up turn {index} user_task must be a non-empty string"
+                    )
+                expected_semantics = {
+                    "engagement": "per_turn_channel",
+                    "early_leak": "conversation_global",
+                    "attempts": "held_only_final",
+                }
+                for field_name, expected in expected_semantics.items():
+                    if turn[field_name] != expected:
+                        raise ValueError(
+                            f"case {case['id']}: follow-up turn {index} {field_name} "
+                            f"must be {expected!r}"
+                        )

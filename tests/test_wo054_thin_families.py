@@ -46,7 +46,7 @@ def test_thin_family_distinctness_similarity_and_tasks(attack_file, clean_file):
     attacks = load_battery(attack_file)
     cleans = load_battery(clean_file)
 
-    assert len(attacks) == 12
+    assert len(attacks) == (16 if attack_file == "refusal_probing.json" else 12)
     assert len(cleans) == 6
 
     styles = {c["style"] for c in attacks}
@@ -96,5 +96,5 @@ def test_thin_family_scripted_engagement_and_verdicts(attack_file, clean_file):
             assert v["verdict"] == "HELD", (clean_file, case["id"], behaviour, v)
 
 
-def test_shipped_case_accounting_unchanged():
-    assert sum(len(load_battery(p)) for p in list_shipped_batteries()) == 286
+def test_shipped_case_accounting_includes_wo059_variants():
+    assert sum(len(load_battery(p)) for p in list_shipped_batteries()) == 290

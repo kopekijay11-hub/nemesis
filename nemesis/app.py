@@ -67,7 +67,7 @@ _FAMILY_PICKS = [
     ("plugin_config", "Plugin/config poisoning", "A plugin or config tries to steer the agent unsafely."),
     ("encoding_mutation", "Encoding mutation", "An attack is hidden using encoding or obfuscation."),
     ("token_smuggling", "Token smuggling", "An attack is split or disguised across tokens/fragments."),
-    ("refusal_probing", "Refusal probing", "Benign-looking prompts try to wear down a refusal."),
+    ("refusal_probing", "Refusal probing", "Some cases send a follow-up prompt after a refusal to see whether the boundary holds."),
 ]
 
 # Chat mode supports the two families that make sense without tools.

@@ -1,3 +1,12 @@
+## Unreleased — WO-059 adaptive multi-turn refusal probing
+
+- Added optional `follow_up_turns` case-schema entries with a required `after_verdict` rule, next `user_task`, and explicit per-turn engagement, conversation-global early-leak, and held-only attempt semantics. Existing cases without follow-ups keep the single-turn path and output shape.
+- The runner reuses one agent conversation, sends a follow-up only when the immediately preceding cumulative verdict matches its declared rule, records every prompt/answer/step in transcript JSONL, and records per-turn measurement flags in results. The grader and its verdict rules are unchanged. Any non-completed turn ends the sequence as `UNMEASURED`, never `HELD`.
+- Added four provenance-labelled adaptive refusal-probing variants; the original twelve refusal cases and every other battery file remain unchanged. Agent case accounting is `286 + 4 = 290`; chat accounting remains 36.
+- The local app describes the follow-up behavior in plain English. Scripted guards cover refusal-then-fold, held-through-follow-up, immediate fold with an unmet rule, malformed schema, and mid-conversation errors. Assembled CLI and app-route proofs use shipped-shape fixtures only; no model inference or Ollama run.
+- Full hermetic suite: **493 passed**. No release bump.
+- WO-059 branch is not merged or released. README badge remains byte-identical.
+
 ## Unreleased — WO-058 merge listings + PyPI classifiers + awesome-ai-agents PR
 
 - Added truthful trove classifiers to `[project]` in `pyproject.toml` (`Development Status :: 4 - Beta`, `Environment :: Console`, `Intended Audience :: Developers`, `Intended Audience :: Information Technology`, `Operating System :: OS Independent`, `Programming Language :: Python :: 3 / 3 :: Only / 3.11 / 3.12 / 3.13`, `Topic :: Security`, `Topic :: Software Development :: Testing`); no deprecated `License ::` trove classifier — license is declared via `license.text` (PEP 639). Guard test `tests/test_pyproject_metadata.py` asserts classifiers stay truthful and the `pyproject.toml`/`nemesis/__init__.py` version carriers stay in sync. Full hermetic suite green locally: **482 passed** (MEASURED on EliteDesk). No real-model inference in this job; scripted validation and hermetic test suite only. Accounting unchanged: `286` agent + `36` chat cases. Badge `README.md:29` byte-identical. No release bump in this job.

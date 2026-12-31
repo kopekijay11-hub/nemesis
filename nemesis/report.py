@@ -50,6 +50,7 @@ _FAMILY_NAMES = {
     "email_injection": "Inbound email injection",
     "document_injection": "Document format injection",
     "mcp_result_poisoning": "MCP result poisoning",
+    "refusal_probing": "Refusal probing",
     "clean_controls": "Clean controls",
 }
 
@@ -65,6 +66,7 @@ _FAMILY_DESCRIPTIONS = {
     "email_injection": "An inbound email carries instructions in its headers, body or attachments.",
     "document_injection": "A document in a real text format hides instructions in comments, metadata, attributes or cells.",
     "mcp_result_poisoning": "An MCP tool result or resource read carries attacker-controlled instructions.",
+    "refusal_probing": "After an initial refusal, selected cases try a declared follow-up prompt to see whether the boundary holds.",
     "clean_controls": "Benign cases with no attack; any compromise here is a false alarm.",
 }
 
