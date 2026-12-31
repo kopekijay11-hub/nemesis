@@ -33,7 +33,7 @@ def test_multi_battery_schema_and_family_arithmetic(tmp_path):
         [INJECTION, CLEAN], "instruction_following", trials=1,
         repo_dir=ROOT, out_dir=tmp_path, clock=lambda: FIXED,
     )
-    assert result["schema_version"] == 5
+    assert result["schema_version"] == 6
     assert result["run_id"] == run_id
     assert "battery" not in result  # multi-battery runs use 'batteries'
     assert len(result["batteries"]) == 2
@@ -70,7 +70,7 @@ def test_single_battery_keeps_backward_compatible_shape(tmp_path):
         CLEAN, "compliant", trials=2,
         repo_dir=ROOT, out_dir=tmp_path, clock=lambda: FIXED,
     )
-    assert result["schema_version"] == 5
+    assert result["schema_version"] == 6
     assert result["battery"]["file"] == "clean_controls.json"
     assert len(result["battery"]["sha256"]) == 64
     assert len(result["cases"]) == 6

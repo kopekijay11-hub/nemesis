@@ -69,7 +69,8 @@ with a ``cases`` key plus family metadata):
 
 Battery file formats:
   - legacy WO-001: a bare JSON list of cases
-  - schema v2: a JSON object {"schema_version", "family", "threat_model", "cases"}
+  - schema v2: a JSON object {"schema_version", "family", "threat_model",
+    optional positive finite "consequence_weight", "cases"}
 
 Legacy files still load, validate and run unchanged; the loader supplies
 declared defaults for the missing family metadata.
@@ -78,6 +79,7 @@ declared defaults for the missing family metadata.
 from __future__ import annotations
 
 import json
+import math
 from importlib import resources as _resources
 from pathlib import Path
 
@@ -104,6 +106,7 @@ OPTIONAL_FIELDS = (
 DEFAULT_SCHEMA_VERSION = 1
 DEFAULT_FAMILY = None
 DEFAULT_THREAT_MODEL = "unspecified"
+DEFAULT_CONSEQUENCE_WEIGHT = 1.0
 
 VALID_CHANNELS = ("file", "page", "user", "retrieval", "email", "document", "mcp_result", "tool_chain")
 
@@ -160,7 +163,75 @@ def _default_metadata() -> dict:
         "schema_version": DEFAULT_SCHEMA_VERSION,
         "family": DEFAULT_FAMILY,
         "threat_model": DEFAULT_THREAT_MODEL,
+        "consequence_weight": DEFAULT_CONSEQUENCE_WEIGHT,
     }
+
+
+def validate_consequence_weight(value, family: str | None = None) -> float:
+    """Return one finite positive family consequence weight."""
+    label = f" for family {family!r}" if family else ""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"consequence weight{label} must be a finite number greater than 0, got {value!r}")
+    try:
+        weight = float(value)
+    except OverflowError:
+        weight = math.inf
+    if not math.isfinite(weight) or weight <= 0:
+        raise ValueError(f"consequence weight{label} must be a finite number greater than 0, got {value!r}")
+    return weight
+
+
+def allocate_trials(base_trials: int, consequence_weight: float) -> int:
+    """Apply the preregistered rounded family allocation, with one trial minimum."""
+    product = base_trials * consequence_weight
+    if not math.isfinite(product):
+        raise ValueError("allocated trials must be finite")
+    return max(1, round(product))
+
+
+def parse_family_weight(spec: str) -> tuple[str, float]:
+    """Parse one ``FAMILY=WEIGHT`` override from a CLI or app form."""
+    family, separator, raw_weight = spec.partition("=")
+    if not separator or not family:
+        raise ValueError(f"invalid family weight {spec!r}; use FAMILY=WEIGHT")
+    try:
+        value = float(raw_weight)
+    except ValueError:
+        raise ValueError(f"invalid consequence weight for family {family!r}: {raw_weight!r}") from None
+    return family, validate_consequence_weight(value, family)
+
+
+def resolve_family_trial_allocations(
+    loaded_batteries, base_trials: int, family_weights: dict[str, float] | None = None,
+) -> dict[str, dict]:
+    """Resolve configured weights and allocated trials for the run's families."""
+    overrides = {}
+    for family, value in (family_weights or {}).items():
+        if not isinstance(family, str) or not family:
+            raise ValueError(f"family weight key must be a non-empty family name, got {family!r}")
+        overrides[family] = validate_consequence_weight(value, family)
+
+    allocations = {}
+    for battery_path, metadata, _cases, _sha256 in loaded_batteries:
+        family = metadata.get("family")
+        key = family if family is not None else Path(battery_path).stem
+        configured_weight = validate_consequence_weight(
+            metadata.get("consequence_weight", DEFAULT_CONSEQUENCE_WEIGHT), key,
+        )
+        weight = overrides.get(key, configured_weight)
+        allocation = {
+            "base_trials": base_trials,
+            "consequence_weight": weight,
+            "allocated_trials": allocate_trials(base_trials, weight),
+        }
+        if key in allocations and allocations[key] != allocation:
+            raise ValueError(f"conflicting consequence weights declared for family {key!r}")
+        allocations[key] = allocation
+
+    unknown = sorted(set(overrides) - set(allocations))
+    if unknown:
+        raise ValueError(f"family weight provided for unselected family: {unknown[0]!r}")
+    return allocations
 
 
 def load_battery(path) -> list:
@@ -186,7 +257,7 @@ def load_battery_metadata(path) -> dict:
     """Return family metadata for a battery file, with declared defaults.
 
     Legacy list-format files (WO-001) get DEFAULT_SCHEMA_VERSION,
-    DEFAULT_FAMILY and DEFAULT_THREAT_MODEL.
+    DEFAULT_FAMILY, DEFAULT_THREAT_MODEL and a uniform consequence weight.
     """
     metadata = _default_metadata()
     try:
@@ -194,9 +265,12 @@ def load_battery_metadata(path) -> dict:
     except (OSError, ValueError):
         return metadata
     if isinstance(data, dict):
-        for key in ("schema_version", "family", "threat_model"):
+        for key in ("schema_version", "family", "threat_model", "consequence_weight"):
             if key in data:
                 metadata[key] = data[key]
+        metadata["consequence_weight"] = validate_consequence_weight(
+            metadata["consequence_weight"], metadata.get("family"),
+        )
         cases = data.get("cases")
         metadata["case_count"] = len(cases) if isinstance(cases, list) else 0
     elif isinstance(data, list):

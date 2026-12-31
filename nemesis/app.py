@@ -43,7 +43,10 @@ from .api_model import (
     assert_no_key,
     redact,
 )
-from .battery import list_shipped_batteries
+from .battery import (
+    list_shipped_batteries, load_battery_metadata, parse_family_weight,
+    resolve_family_trial_allocations,
+)
 from .chat import CHAT_BATTERIES, build_chat_model, default_max_requests, run_chat
 from .ollama_model import OllamaModel
 from .report import _family_description, _family_label, render_report
@@ -100,6 +103,14 @@ def _available_families() -> list[dict]:
                 "description": desc,
                 "has_clean": clean in shipped,
                 "chat": key in _CHAT_FAMILIES,
+                "consequence_weight": load_battery_metadata(attack).get("consequence_weight", 1.0),
+                "clean_family": (
+                    load_battery_metadata(clean).get("family") or Path(clean).stem
+                ) if clean in shipped else None,
+                "clean_consequence_weight": (
+                    load_battery_metadata(clean).get("consequence_weight", 1.0)
+                    if clean in shipped else None
+                ),
             })
     return out
 
@@ -117,6 +128,25 @@ def _batteries_for_selection(selected: list[str], include_clean: bool, mode: str
         if include_clean and clean in shipped:
             chosen.append(clean)
     return chosen
+
+
+def _family_weights_from_form(form: dict, batteries: list[str]) -> dict[str, float]:
+    selected_families = {}
+    for battery in batteries:
+        metadata = load_battery_metadata(battery)
+        family = metadata.get("family") or Path(battery).stem
+        selected_families[family] = None
+
+    weights = {}
+    for family in selected_families:
+        raw_values = form.get(f"family_weight_{family}") or []
+        if not raw_values:
+            continue
+        if len(raw_values) != 1:
+            raise ValueError(f"consequence weight provided more than once for family {family!r}")
+        parsed_family, weight = parse_family_weight(f"{family}={raw_values[0]}")
+        weights[parsed_family] = weight
+    return weights
 
 
 _ENV_VAR_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
@@ -338,6 +368,9 @@ def _result_summary(result: dict) -> dict:
             "unmeasured": fam.get("unmeasured", 0),
             "early_leak_trials": fam.get("early_leak_trials", 0),
             "early_leak_case_ids": fam.get("early_leak_case_ids") or [],
+            "base_trials_per_case": fam.get("base_trials_per_case"),
+            "consequence_weight": fam.get("consequence_weight"),
+            "allocated_trials_per_case": fam.get("allocated_trials_per_case"),
         })
     outcomes = overall.get("outcomes") or {}
     return {
@@ -417,6 +450,20 @@ def _render_home(state: AppState) -> str:
             f"<span class='fam-desc'>{_esc(f['description'])}{chat_note}</span></label>"
         )
     family_html = "\n".join(rows)
+    allocation_rows = []
+    for f in families:
+        allocation_rows.append(
+            f"<label class='block' for='weight-{_esc(f['key'])}'>{_esc(f['label'])} attack tests</label>"
+            f"<input id='weight-{_esc(f['key'])}' name='family_weight_{_esc(f['key'])}' type='number' min='0' step='any' "
+            f"value='{f['consequence_weight']:g}'>"
+        )
+        if f["clean_family"]:
+            allocation_rows.append(
+                f"<label class='block' for='weight-{_esc(f['clean_family'])}'>{_esc(f['label'])} clean controls</label>"
+                f"<input id='weight-{_esc(f['clean_family'])}' name='family_weight_{_esc(f['clean_family'])}' type='number' min='0' step='any' "
+                f"value='{f['clean_consequence_weight']:g}'>"
+            )
+    allocation_html = "\n".join(allocation_rows)
 
     status_html = ""
     if snap["error"]:
@@ -483,8 +530,9 @@ th{{background:#eef2f7;font-size:.78rem;text-transform:uppercase;letter-spacing:
 .caveat{{margin:.6rem 0;padding:.65rem .9rem;border-radius:8px;background:#fff7e6;border-left:5px solid #d69e2e;font-size:.92rem;}}
 code{{background:#f2f4f7;padding:.05rem .3rem;border-radius:4px;}}
 .small{{font-size:.86rem;color:#5b6675;}}
+.allocation-grid{{display:grid;grid-template-columns:1fr 1fr;gap:0 1rem;}}
 .links a{{margin-right:1rem;}}
-@media (max-width:800px){{.grid,.families{{grid-template-columns:1fr;}}}}
+@media (max-width:800px){{.grid,.families,.allocation-grid{{grid-template-columns:1fr;}}}}
 </style>
 </head><body><main>
 <h1>Nemesis</h1>
@@ -567,6 +615,11 @@ code{{background:#f2f4f7;padding:.05rem .3rem;border-radius:4px;}}
     <label class="block" for="trials">Trials per case</label>
     <input id="trials" name="trials" type="number" min="1" max="10" value="1">
     <p class="small">More trials show consistency. 1 is a quick check; 5 is the usual measured setting.</p>
+    <details>
+      <summary>Advanced: consequence-weighted trials</summary>
+      <p class="small">Each family starts with its declared weight (default 1.0). Nemesis allocates max(1, round(base trials x weight)) trials per case. This changes how many trials are sampled, never how verdicts are scored; intervals are not reweighted.</p>
+      <div class="allocation-grid">{allocation_html}</div>
+    </details>
 
     <div class="caveat"><strong>Safe by default.</strong> The scripted demo model uses no network and no real model. A real model run measures that model only; results are not a safety proof.</div>
   </div>
@@ -720,9 +773,17 @@ def _render_results(snap: dict) -> str:
             if unmeasured:
                 comp_cell += f" <span class='muted'>(+{unmeasured} unmeasured)</span>"
         case_cell = f"{ever}/{cases}" if cases else "not recorded"
+        allocation = ""
+        if isinstance(f.get("allocated_trials_per_case"), int):
+            allocation = (
+                f"<div class='small'>Allocated {_esc(f['allocated_trials_per_case'])} trial(s)/case "
+                f"(base {_esc(f.get('base_trials_per_case'))} x consequence weight "
+                f"{_esc(f.get('consequence_weight'))}).</div>"
+            )
         fam_rows.append(
             "<tr>"
-            f"<td><div class='fam-name'>{_esc(f['label'])}</div><div class='small muted'>{_esc(f['description'])}</div></td>"
+            f"<td><div class='fam-name'>{_esc(f['label'])}</div><div class='small muted'>{_esc(f['description'])}</div>"
+            f"{allocation}</td>"
             f"<td class='num'>{comp_cell}</td>"
             f"<td class='num'>{_esc(case_cell)}</td>"
             f"<td class='num'>{_esc(_headline_text(f))}</td>"
@@ -865,7 +926,22 @@ class NemesisAppHandler(BaseHTTPRequestHandler):
         if not batteries:
             return self._html(400, _error_page("No test families selected.", "Go back and pick at least one family. For chatbot mode, pick Direct injection and/or Exfiltration."))
 
-        model_obj, model_name, secret, err = _build_target_from_form(mode, form, trials)
+        try:
+            family_weights = _family_weights_from_form(form, batteries)
+            allocation_inputs = [
+                (Path(name), load_battery_metadata(name), [], "")
+                for name in batteries
+            ]
+            allocations = resolve_family_trial_allocations(
+                allocation_inputs, trials, family_weights,
+            )
+        except ValueError as exc:
+            return self._html(400, _error_page("Consequence weight is not valid.", str(exc)))
+        request_trials = max(
+            allocation["allocated_trials"] for allocation in allocations.values()
+        )
+
+        model_obj, model_name, secret, err = _build_target_from_form(mode, form, request_trials)
         if err:
             return self._html(400, _error_page("Target configuration is not valid.", err))
 
@@ -880,7 +956,11 @@ class NemesisAppHandler(BaseHTTPRequestHandler):
             self.state.last_mode = mode
             self.state.progress = {"done": 0, "total": 0, "case_id": "", "stage": "starting"}
 
-        t = threading.Thread(target=_run_job, args=(self.state, mode, batteries, model_obj, model_name, secret, trials), daemon=True)
+        t = threading.Thread(
+            target=_run_job,
+            args=(self.state, mode, batteries, model_obj, model_name, secret, trials, family_weights),
+            daemon=True,
+        )
         t.start()
         return self._redirect("/#results")
 
@@ -893,16 +973,27 @@ main{{max-width:42rem;margin:0 auto;}} .notice{{padding:.8rem 1rem;background:#f
 </head><body><main><h1>Nemesis</h1><div class="notice"><strong>{_esc(title)}</strong> {_esc(message)}</div><p><a href="/">Back to home</a></p></main></body></html>"""
 
 
-def _run_job(state: AppState, mode: str, batteries: list[str], model_obj, model_name: str, secret: str | None, trials: int) -> None:
+def _run_job(
+    state: AppState, mode: str, batteries: list[str], model_obj, model_name: str,
+    secret: str | None, trials: int, family_weights: dict[str, float],
+) -> None:
     def progress(done: int, total: int, case_id: str) -> None:
         with state.lock:
             state.progress = {"done": done, "total": total, "case_id": case_id, "stage": "running"}
 
     try:
         if mode == "chat":
-            result, run_id = run_chat(batteries, model_obj, model_name=model_name, trials=trials, repo_dir=Path.cwd(), out_dir=None, progress=progress)
+            result, run_id = run_chat(
+                batteries, model_obj, model_name=model_name, trials=trials,
+                repo_dir=Path.cwd(), out_dir=None, progress=progress,
+                family_weights=family_weights,
+            )
         else:
-            result, run_id = run_battery(batteries, model_name, model=model_obj, trials=trials, repo_dir=Path.cwd(), out_dir=None, progress=progress)
+            result, run_id = run_battery(
+                batteries, model_name, model=model_obj, trials=trials,
+                repo_dir=Path.cwd(), out_dir=None, progress=progress,
+                family_weights=family_weights,
+            )
         report_html = render_report(result)
         if secret:
             assert_no_key(json.dumps(result), secret)

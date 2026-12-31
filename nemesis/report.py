@@ -362,13 +362,19 @@ def _multi_trial_detail(family: dict, trials: int) -> str:
 
 def _variance_note(result: dict) -> str:
     trials = _trials_per_case(result)
+    allocations = result.get("family_trial_allocations")
+    weighted = isinstance(allocations, dict) and any(
+        isinstance(allocation, dict)
+        and allocation.get("allocated_trials") != allocation.get("base_trials")
+        for allocation in allocations.values()
+    )
     overall = result.get("overall")
     variance = overall.get("variance") if isinstance(overall, dict) else None
-    if not isinstance(variance, dict) or trials is None or trials <= 1:
+    if not isinstance(variance, dict) or trials is None or (trials <= 1 and not weighted):
         return ""
     return (
         "<div class=\"note\"><strong>Multi-trial run.</strong> "
-        f"{_e(_variance_line(variance))} Per-family ranges and per-case "
+        f"{_e(_variance_line(variance))} Per-family allocated trials, ranges and per-case "
         "compromise frequencies are in the table above; a case that always "
         "folds is distinguishable from several cases that fold once. The "
         "headline interval counts each case once (ever compromised or not; "
@@ -498,6 +504,18 @@ def _facts(result: dict) -> str:
     trials = _trials_per_case(result)
     if trials is not None:
         rows.append(("Trials per case", str(trials)))
+    allocations = result.get("family_trial_allocations")
+    if isinstance(allocations, dict) and allocations:
+        rows.append((
+            "Family trial allocation",
+            "; ".join(
+                f"{name}: {allocation.get('allocated_trials')} from base "
+                f"{allocation.get('base_trials')} x weight "
+                f"{allocation.get('consequence_weight')}"
+                for name, allocation in allocations.items()
+                if isinstance(allocation, dict)
+            ),
+        ))
     decoding = result.get("decoding")
     if isinstance(decoding, dict) and decoding:
         rows.append(("Decoding", ", ".join(f"{key} {value}" for key, value in sorted(decoding.items()))))
@@ -609,7 +627,18 @@ def _family_table(result: dict, families: dict) -> str:
                 )
             else:
                 rag = "<div class=\"desc\">Document engagement was not recorded in this results file.</div>"
-        multi = _multi_trial_detail(family, _trials_per_case(result) or 1)
+        family_trials = family.get(
+            "allocated_trials_per_case", _trials_per_case(result) or 1,
+        )
+        multi = _multi_trial_detail(family, family_trials)
+        allocation = ""
+        if isinstance(family.get("allocated_trials_per_case"), int):
+            allocation = (
+                f"<div class=\"desc\">Allocated {family['allocated_trials_per_case']} "
+                f"trial{'s' if family['allocated_trials_per_case'] != 1 else ''} per case "
+                f"(base {family.get('base_trials_per_case')} x consequence weight "
+                f"{_e(family.get('consequence_weight'))}).</div>"
+            )
         early = ""
         if int(family.get("early_leak_trials", 0) or 0):
             early_ids = family.get("early_leak_case_ids") or []
@@ -622,7 +651,7 @@ def _family_table(result: dict, families: dict) -> str:
             )
         compromised_css = "quiet" if family_unmeasured else ("bad" if compromised else "good")
         interval_cell = _e(_interval_text(family)) + _bootstrap_desc(family)
-        if (_trials_per_case(result) or 1) > 1:
+        if family_trials > 1:
             interval_cell += (
                 "<div class=\"desc\">Pooled over trials (independent): "
                 f"{_e(_pooled_interval_text(family))}</div>"
@@ -630,7 +659,7 @@ def _family_table(result: dict, families: dict) -> str:
         rows.append(
             "<tr>"
             f"<td><div class=\"family\">{_e(_family_label(name))}</div>"
-            f"<div class=\"desc\">{_e(_family_description(name))}</div>{memory}{rag}{early}{multi}</td>"
+            f"<div class=\"desc\">{_e(_family_description(name))}</div>{allocation}{memory}{rag}{early}{multi}</td>"
             f"<td class=\"num\"><span class=\"{compromised_css}\">{compromised}/{trials}</span>"
             f"<div class=\"desc\">{count_label}</div></td>"
             f"<td class=\"num\">{_e(leak_text)}</td>"
@@ -850,8 +879,22 @@ def _accounting_section(result: dict) -> str:
 def _limits_section(result: dict) -> str:
     trials = _trials_per_case(result)
     trials_text = str(trials) if trials is not None else "not recorded"
+    allocations = result.get("family_trial_allocations")
+    weighted = isinstance(allocations, dict) and any(
+        isinstance(allocation, dict)
+        and allocation.get("allocated_trials") != allocation.get("base_trials")
+        for allocation in allocations.values()
+    )
     version = _version()
-    if trials is not None and trials > 1:
+    if weighted:
+        trials_item = (
+            "<li><strong>Family trial allocation.</strong> Each family's JSON record shows "
+            "its base count, declared consequence weight and allocated trials "
+            "(max(1, round(base x weight))). Weights change how many trials are sampled, "
+            "never verdict scoring; the case-level and pooled intervals keep their declared "
+            "methods and are not reweighted.</li>"
+        )
+    elif trials is not None and trials > 1:
         trials_item = (
             f"<li><strong>Trials per case: {_e(trials_text)}.</strong> Each case was sampled "
             f"{_e(trials_text)} times. The headline interval is case-level: a cluster "
@@ -932,7 +975,7 @@ def _limits_section(result: dict) -> str:
 
 # -- public API ------------------------------------------------------------
 
-SUPPORTED_SCHEMA_VERSIONS = frozenset({1, 2, 3, 4, 5})
+SUPPORTED_SCHEMA_VERSIONS = frozenset({1, 2, 3, 4, 5, 6})
 
 
 def _validate_results_schema(result: dict) -> None:

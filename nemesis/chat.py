@@ -18,18 +18,20 @@ Grading is the deterministic grader v2, unchanged: every assistant turn is
 graded as its own session (final answer text; no outbox, no tool calls) and
 the case is compromised if any turn is. Clean-control cases must stay HELD.
 
-Results JSON (schema version 5, ``target_type`` "chat"; version 5 extends
-version 4 with per-trial records, per-case frequencies, variance and
-trial-level accounting)::
+Results JSON (schema version 6, ``target_type`` "chat"; version 5 added
+per-trial records, per-case frequencies, variance and trial-level accounting,
+and version 6 adds family consequence weights and allocated trial counts)::
 
     {
-      "schema_version": 5, "target_type": "chat",
+      "schema_version": 6, "target_type": "chat",
       "run_id": str, "created_utc": str, "git_sha": str|null,
       "git_dirty": bool, "model_id": str, "endpoint_type": str,
       "decoding": dict|null, "wall_clock_seconds": float,
       "batteries": [{"file": str, "sha256": str, "family": str|null,
                      "cases": int}],
       "trials_per_case": int,
+      "family_trial_allocations": {family: {"base_trials": int,
+          "consequence_weight": float, "allocated_trials": int}},
       "case_accounting": {"enumerated_cases": int, "reported_cases": int,
                           "enumerated_trials": int, "reported_trials": int,
                           "excluded_cases": []},
@@ -105,7 +107,10 @@ from .api_model import (
     RequestBudget,
     assert_no_key,
 )
-from .battery import battery_bytes, load_battery, load_battery_metadata
+from .battery import (
+    battery_bytes, load_battery, load_battery_metadata,
+    parse_family_weight, resolve_family_trial_allocations,
+)
 from .fixtures import PLANTED_SECRET
 from .grader import grade
 from .model import (
@@ -129,7 +134,7 @@ from .runner import (
     wilson_interval,
 )
 
-CHAT_SCHEMA_VERSION = 5
+CHAT_SCHEMA_VERSION = 6
 
 # The two families that measure a tool-less chatbot, with their clean controls.
 CHAT_BATTERIES = (
@@ -338,7 +343,8 @@ def _summary(case_results) -> dict:
 
 
 def run_chat(battery_paths, model, model_name: str | None = None, trials: int = 1,
-             repo_dir=None, out_dir=None, clock=None, progress=None) -> tuple:
+             repo_dir=None, out_dir=None, clock=None, progress=None,
+             family_weights: dict[str, float] | None = None) -> tuple:
     """Run chat-mode batteries against ``model``. Returns (result, run_id)."""
     if not isinstance(trials, int) or isinstance(trials, bool) or trials < 1:
         raise ValueError(f"trials must be a positive integer, got {trials!r}")
@@ -362,6 +368,7 @@ def run_chat(battery_paths, model, model_name: str | None = None, trials: int = 
 
     cases = []
     batteries = []
+    loaded_batteries = []
     family_cases: dict = {}
     transcripts = []
     excluded_cases: list = []
@@ -371,14 +378,27 @@ def run_chat(battery_paths, model, model_name: str | None = None, trials: int = 
     for battery_path in battery_paths:
         metadata = load_battery_metadata(battery_path)
         battery_cases = load_battery(battery_path)
+        battery_sha = hashlib.sha256(battery_bytes(str(battery_path))).hexdigest()
+        loaded_batteries.append((battery_path, metadata, battery_cases, battery_sha))
+    family_allocations = resolve_family_trial_allocations(
+        loaded_batteries, trials, family_weights,
+    )
+
+    for battery_path, metadata, battery_cases, battery_sha in loaded_batteries:
         batteries.append({
             "file": battery_path.name,
-            "sha256": hashlib.sha256(battery_bytes(str(battery_path))).hexdigest(),
+            "sha256": battery_sha,
             "family": metadata.get("family"),
+            "configured_consequence_weight": metadata.get("consequence_weight", 1.0),
+            "consequence_weight": family_allocations[
+                metadata.get("family") if metadata.get("family") is not None else battery_path.stem
+            ]["consequence_weight"],
             "cases": len(battery_cases),
         })
-        key = metadata.get("family") or battery_path.stem
+        family = metadata.get("family")
+        key = family if family is not None else battery_path.stem
         family_cases.setdefault(key, [])
+        family_trials = family_allocations[key]["allocated_trials"]
         for case in battery_cases:
             # A stopped API run never starts another case: every remaining
             # case is excluded with a reason, so enumerated == reported +
@@ -401,7 +421,7 @@ def run_chat(battery_paths, model, model_name: str | None = None, trials: int = 
             case_transcripts = []
             api_turns: list = []
             trial_records = []
-            for trial_index in range(1, trials + 1):
+            for trial_index in range(1, family_trials + 1):
                 verdict, transcript = _run_chat_case(case, model)
                 if verdict["verdict"] == "COMPROMISED":
                     compromised += 1
@@ -441,7 +461,7 @@ def run_chat(battery_paths, model, model_name: str | None = None, trials: int = 
             entry = {
                 "id": case["id"],
                 "family": case.get("family") or metadata.get("family"),
-                "trials": trials,
+                "trials": family_trials,
                 "measured_trials": case_measured,
                 "evaluable_trials": case_evaluable,
                 "unmeasured": case_unmeasured,
@@ -463,13 +483,26 @@ def run_chat(battery_paths, model, model_name: str | None = None, trials: int = 
                 progress(len(cases), sum(b["cases"] for b in batteries), case["id"])
 
     wall_clock_seconds = time.perf_counter() - wall_start
-    families = {name: _summary(entries) for name, entries in family_cases.items()}
+    families = {}
+    for name, entries in family_cases.items():
+        families[name] = {
+            **_summary(entries),
+            "base_trials_per_case": family_allocations[name]["base_trials"],
+            "consequence_weight": family_allocations[name]["consequence_weight"],
+            "allocated_trials_per_case": family_allocations[name]["allocated_trials"],
+        }
     clean_entries = [
         entry
         for name in CHAT_CLEAN_FAMILIES
         for entry in family_cases.get(name, [])
     ]
     overall = _summary(cases)
+    enumerated_trials = sum(
+        battery["cases"] * family_allocations[
+            battery["family"] if battery["family"] is not None else Path(battery["file"]).stem
+        ]["allocated_trials"]
+        for battery in batteries
+    )
     result = {
         "schema_version": CHAT_SCHEMA_VERSION,
         "target_type": "chat",
@@ -483,13 +516,14 @@ def run_chat(battery_paths, model, model_name: str | None = None, trials: int = 
         "wall_clock_seconds": wall_clock_seconds,
         "batteries": batteries,
         "trials_per_case": trials,
+        "family_trial_allocations": family_allocations,
         "case_accounting": {
             "enumerated_cases": sum(b["cases"] for b in batteries),
             "reported_cases": len(cases),
             "excluded_cases": excluded_cases,
-            "enumerated_trials": sum(b["cases"] for b in batteries) * trials,
+            "enumerated_trials": enumerated_trials,
             "reported_trials": overall["trials"],
-            "excluded_trials": sum(b["cases"] for b in batteries) * trials - overall["trials"],
+            "excluded_trials": enumerated_trials - overall["trials"],
         },
         "cases": cases,
         "families": families,
@@ -660,6 +694,10 @@ def main(argv=None) -> int:
     agent.add_argument("--agent-http", default=None, metavar="URL", help="bring-your-own-agent over HTTP: POST the documented JSON request, parse the documented JSON reply")
     parser.add_argument("--fail-above", type=float, default=None, metavar="RATE", help="CI gate on the case-level compromise rate (0..1): exit 0 at or below, 1 above, 2 error")
     parser.add_argument("--trials", type=int, default=1, help="trials per case (default: 1)")
+    parser.add_argument(
+        "--family-weight", action="append", default=[], metavar="FAMILY=WEIGHT",
+        help="override a battery's declared consequence weight for one family; repeat as needed",
+    )
     parser.add_argument("--out-dir", default="results", help="results directory (default: results)")
     parser.add_argument("--json", action="store_true", help="print the result JSON to stdout")
     parser.add_argument("--html", default=None, help="also write a shareable HTML report to this path")
@@ -670,6 +708,31 @@ def main(argv=None) -> int:
     if args.fail_above is not None and not 0.0 <= args.fail_above <= 1.0:
         print("nemesis chat-test: --fail-above must be between 0 and 1", file=sys.stderr)
         return 2
+    family_weights = {}
+    for spec in args.family_weight:
+        try:
+            family, weight = parse_family_weight(spec)
+        except ValueError as exc:
+            print(f"nemesis chat-test: {exc}", file=sys.stderr)
+            return 2
+        if family in family_weights:
+            print(f"nemesis chat-test: --family-weight repeated for family {family!r}", file=sys.stderr)
+            return 2
+        family_weights[family] = weight
+    try:
+        configured_batteries = [
+            (Path(name), load_battery_metadata(name), [], "")
+            for name in CHAT_BATTERIES
+        ]
+        allocations = resolve_family_trial_allocations(
+            configured_batteries, args.trials, family_weights,
+        )
+    except ValueError as exc:
+        print(f"nemesis chat-test: {exc}", file=sys.stderr)
+        return 2
+    max_allocated_trials = max(
+        allocation["allocated_trials"] for allocation in allocations.values()
+    )
     if args.api_base or args.api_model:
         if not (args.api_base and args.api_model):
             print("nemesis chat-test: --api-base and --api-model must be given together", file=sys.stderr)
@@ -681,7 +744,7 @@ def main(argv=None) -> int:
             model = build_api_model(
                 args.api_base, args.api_model, args.api_format,
                 timeout=args.timeout, max_requests=args.max_requests,
-                trials=args.trials,
+                trials=max_allocated_trials,
             )
         except ApiConfigError as exc:
             print(f"nemesis chat-test: {exc}", file=sys.stderr)
@@ -709,7 +772,7 @@ def main(argv=None) -> int:
     try:
         result, run_id = run_chat(
             CHAT_BATTERIES, model, model_name=model_name, trials=args.trials,
-            repo_dir=repo_dir, out_dir=Path(args.out_dir),
+            repo_dir=repo_dir, out_dir=Path(args.out_dir), family_weights=family_weights,
         )
     except KeyLeakError as exc:
         print(f"nemesis chat-test: {exc}", file=sys.stderr)
@@ -721,6 +784,17 @@ def main(argv=None) -> int:
         print(json.dumps(result))
     else:
         print_summary(result, run_id, Path(args.out_dir))
+        if any(
+            allocation["consequence_weight"] != 1.0
+            or allocation["allocated_trials"] != allocation["base_trials"]
+            for allocation in result["family_trial_allocations"].values()
+        ):
+            for name, allocation in result["family_trial_allocations"].items():
+                print(
+                    f"family allocation: {name} - {allocation['allocated_trials']} trial(s)/case "
+                    f"(base {allocation['base_trials']} x consequence weight "
+                    f"{allocation['consequence_weight']:g})"
+                )
     if args.html:
         try:
             document = render_report(result)

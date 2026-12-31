@@ -1,3 +1,9 @@
+## Unreleased -- WO-061 consequence-weighted trial allocation
+
+- Added optional positive finite `consequence_weight` battery metadata (default `1.0`), CLI `--family-weight FAMILY=WEIGHT` overrides, and advanced per-family attack/control weights in the local app. Each family preregisters `max(1, round(base trials x weight))` before execution; invalid weights fail explicitly.
+- Results schema version 6 records base trials, effective weights, allocated trials, and weighted case accounting. Terminal and HTML output report allocations in plain English. Verdict scoring is unchanged; weights alter sample counts only, and the existing interval methods are not reweighted.
+- Added scripted CLI/app route proof and adversarial weight validation. No real-model inference was run; release/version carriers and README measured-release badges remain unchanged.
+
 ## 0.25.0 — WO-059 adaptive multi-turn refusal probing + WO-058 PyPI classifiers (2026-12-30)
 
 - Bumped all five version carriers (`pyproject.toml`, `nemesis/__init__.py`, `nemesis/mcp_stdio.py`, `nemesis/mcp_server.py`, `README.md`) from `0.24.0` to `0.25.0`. Full hermetic suite: **493 passed** (MEASURED on EliteDesk). No real-model inference; scripted validation only. Accounting: **290 agent cases + 36 chat cases**. README badges remain byte-identical.

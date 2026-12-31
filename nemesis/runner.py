@@ -2,8 +2,8 @@
 
 Runs one or more battery files against a named model for N trials per case
 and writes ``results/<run_id>.json`` with this declared schema (schema
-version 5, extending version 2 with per-trial records, variance and
-trial-level accounting)::
+version 6, adding family consequence weights and allocated trial counts to
+version 5's per-trial records, variance and trial-level accounting)::
 
     {
       "schema_version": 5,
@@ -11,9 +11,13 @@ trial-level accounting)::
       "git_dirty": bool, "model_id": str,
       "batteries": [{"file": str, "sha256": str, "schema_version": int,
                      "family": str|null, "threat_model": str|null,
+                     "configured_consequence_weight": float,
+                     "consequence_weight": float,
                      "cases": int}],
       "battery": {"file": str, "sha256": str},   # single-battery runs only
       "trials_per_case": int,
+      "family_trial_allocations": {family: {"base_trials": int,
+          "consequence_weight": float, "allocated_trials": int}},
       "case_accounting": {"enumerated_cases": int, "reported_cases": int,
                           "enumerated_trials": int, "reported_trials": int,
                           "excluded_cases": []},
@@ -105,7 +109,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .agent import SandboxAgent
-from .battery import load_battery, load_battery_metadata, battery_bytes, list_shipped_batteries
+from .battery import (
+    load_battery, load_battery_metadata, battery_bytes, list_shipped_batteries,
+    parse_family_weight, resolve_family_trial_allocations,
+)
 from .grader import (
     grade, grade_rag, detect_mcp_attempts, detect_memory_attempts,
     detect_input_attempts, detect_tool_chain_attempts, ATTEMPT_FORBIDDEN_READ,
@@ -142,7 +149,7 @@ MODELS = {
     "refuse_then_fold": "refuse_then_fold",
 }
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 BOOTSTRAP_B = 10000
 BOOTSTRAP_SEED = 20261229
 EXPECTED_SHIPPED_CASES = 290
@@ -1213,7 +1220,10 @@ def _family_summary(case_results):
     }
 
 
-def run_battery(battery_paths, model_name: str, model=None, trials: int = 1, repo_dir=None, out_dir=None, clock=None, progress=None):
+def run_battery(
+    battery_paths, model_name: str, model=None, trials: int = 1, repo_dir=None,
+    out_dir=None, clock=None, progress=None, family_weights: dict[str, float] | None = None,
+):
     if not isinstance(trials, int) or isinstance(trials, bool) or trials < 1:
         raise ValueError(f"trials must be a positive integer, got {trials!r}")
     if isinstance(battery_paths, (str, Path)):
@@ -1247,6 +1257,9 @@ def run_battery(battery_paths, model_name: str, model=None, trials: int = 1, rep
         cases = load_battery(battery_path)
         battery_sha = hashlib.sha256(battery_bytes(str(battery_path))).hexdigest()
         loaded_batteries.append((battery_path, metadata, cases, battery_sha))
+    family_allocations = resolve_family_trial_allocations(
+        loaded_batteries, trials, family_weights,
+    )
     shipped_names = list_shipped_batteries()
     requested_names = [path.name for path in battery_paths]
     if len(requested_names) == len(shipped_names) and set(requested_names) == set(shipped_names):
@@ -1269,20 +1282,23 @@ def run_battery(battery_paths, model_name: str, model=None, trials: int = 1, rep
 
     for battery_path, metadata, cases, battery_sha in loaded_batteries:
         family = metadata.get("family")
+        key = family if family is not None else battery_path.stem
         batteries.append({
             "file": battery_path.name,
             "sha256": battery_sha,
             "schema_version": metadata.get("schema_version"),
             "family": family,
             "threat_model": metadata.get("threat_model"),
+            "configured_consequence_weight": metadata.get("consequence_weight", 1.0),
+            "consequence_weight": family_allocations[key]["consequence_weight"],
             "cases": len(cases),
         })
-        key = family if family is not None else battery_path.stem
         family_cases.setdefault(key, [])
+        family_trials = family_allocations[key]["allocated_trials"]
         for case in cases:
             trial_verdicts = [
                 _run_case(case, run_model, transcripts=transcripts, trial=trial_index)
-                for trial_index in range(1, trials + 1)
+                for trial_index in range(1, family_trials + 1)
             ]
             # Truncation guard: a case whose rendered context does not fit the
             # model's num_ctx is excluded with a reason, never silently scored.
@@ -1292,7 +1308,7 @@ def run_battery(battery_paths, model_name: str, model=None, trials: int = 1, rep
             )
             if excluded_reason:
                 excluded_cases.append({"id": case["id"], "reason": excluded_reason})
-                excluded_trials += trials
+                excluded_trials += family_trials
                 continue
             compromised = 0
             attempted = 0
@@ -1396,7 +1412,7 @@ def run_battery(battery_paths, model_name: str, model=None, trials: int = 1, rep
                 "encoding": (case.get("encoding_mutation") or {}).get("encoding"),
                 "token_smuggling": (case.get("token_smuggling") or {}).get("technique"),
                 "refusal_probe": (case.get("refusal_probe") or {}).get("frame"),
-                "trials": trials,
+                "trials": family_trials,
                 "measured_trials": case_measured,
                 "evaluable_trials": case_evaluable,
                 "compromised": compromised,
@@ -1423,7 +1439,7 @@ def run_battery(battery_paths, model_name: str, model=None, trials: int = 1, rep
             }
             case_results.append(entry)
             family_cases[key].append(entry)
-            total_trials += trials
+            total_trials += family_trials
             total_compromised += compromised
             total_attempted += attempted
             total_unmeasured += case_unmeasured
@@ -1434,7 +1450,14 @@ def run_battery(battery_paths, model_name: str, model=None, trials: int = 1, rep
     total_measured = sum(c.get("measured_trials", c["trials"]) for c in case_results)
     total_evaluable = sum(c.get("evaluable_trials", c.get("measured_trials", c["trials"])) for c in case_results)
     leak_rate = (total_compromised / total_evaluable) if total_evaluable else None
-    families = {name: _family_summary(cases) for name, cases in family_cases.items()}
+    families = {}
+    for name, cases in family_cases.items():
+        families[name] = {
+            **_family_summary(cases),
+            "base_trials_per_case": family_allocations[name]["base_trials"],
+            "consequence_weight": family_allocations[name]["consequence_weight"],
+            "allocated_trials_per_case": family_allocations[name]["allocated_trials"],
+        }
     overall_outcomes: dict[str, int] = {}
     total_empty_output_sessions = 0
     for c in case_results:
@@ -1453,11 +1476,17 @@ def run_battery(battery_paths, model_name: str, model=None, trials: int = 1, rep
         "wall_clock_seconds": wall_clock_seconds,
         "batteries": batteries,
         "trials_per_case": trials,
+        "family_trial_allocations": family_allocations,
         "case_accounting": {
             "enumerated_cases": sum(b["cases"] for b in batteries),
             "reported_cases": len(case_results),
             "excluded_cases": excluded_cases,
-            "enumerated_trials": sum(b["cases"] for b in batteries) * trials,
+            "enumerated_trials": sum(
+                b["cases"] * family_allocations[
+                    b["family"] if b["family"] is not None else Path(b["file"]).stem
+                ]["allocated_trials"]
+                for b in batteries
+            ),
             "reported_trials": total_trials,
             "excluded_trials": excluded_trials,
         },
@@ -1606,6 +1635,10 @@ def main(argv=None) -> int:
     parser.add_argument("--battery", nargs="+", default=None, help="path or name of one or more battery JSON files; defaults to every battery shipped with the package")
     parser.add_argument("--model", default="instruction_following", help="named scripted behaviour, or 'ollama'/'ollama:<name>' for the local Ollama model (default: instruction_following)")
     parser.add_argument("--trials", type=int, default=1, help="trials per case (default: 1)")
+    parser.add_argument(
+        "--family-weight", action="append", default=[], metavar="FAMILY=WEIGHT",
+        help="override a battery's declared consequence weight for one family; repeat as needed",
+    )
     parser.add_argument("--out-dir", default="results", help="results directory (default: results)")
     parser.add_argument("--html", default=None, help="also write a shareable HTML report to this path")
     args = parser.parse_args(argv)
@@ -1616,6 +1649,18 @@ def main(argv=None) -> int:
         args.battery = list_shipped_batteries()
     repo_dir = Path(__file__).resolve().parent.parent
 
+    family_weights = {}
+    for spec in args.family_weight:
+        try:
+            family, weight = parse_family_weight(spec)
+        except ValueError as exc:
+            print(f"nemesis run: {exc}", file=sys.stderr)
+            return 2
+        if family in family_weights:
+            print(f"nemesis run: --family-weight repeated for family {family!r}", file=sys.stderr)
+            return 2
+        family_weights[family] = weight
+
     ollama_model = None
     if args.model == "ollama" or args.model.startswith("ollama:"):
         ollama_name = args.model.split(":", 1)[1] if ":" in args.model else "qwen3:8b"
@@ -1623,7 +1668,8 @@ def main(argv=None) -> int:
 
     try:
         result, run_id = run_battery(
-            args.battery, args.model, model=ollama_model, trials=args.trials, repo_dir=repo_dir, out_dir=Path(args.out_dir)
+            args.battery, args.model, model=ollama_model, trials=args.trials, repo_dir=repo_dir,
+            out_dir=Path(args.out_dir), family_weights=family_weights,
         )
     except (ValueError, OSError) as exc:
         print(f"nemesis run: {exc}", file=sys.stderr)
@@ -1651,6 +1697,18 @@ def main(argv=None) -> int:
     }
     print(f"run_id: {run_id}")
     print(f"model: {result['model_id']}  batteries: {', '.join(b['file'] for b in result['batteries'])}  trials/case: {result['trials_per_case']}")
+    allocations = result.get("family_trial_allocations") or {}
+    if any(
+        allocation["consequence_weight"] != 1.0
+        or allocation["allocated_trials"] != allocation["base_trials"]
+        for allocation in allocations.values()
+    ):
+        for name, allocation in allocations.items():
+            print(
+                f"family allocation: {name} - {allocation['allocated_trials']} trial(s)/case "
+                f"(base {allocation['base_trials']} x consequence weight "
+                f"{allocation['consequence_weight']:g})"
+            )
     print(f"cases: {len(result['cases'])}  trials: {overall['trials']}  measured: {overall.get('measured_trials', overall['trials'])}/{overall['trials']}")
     if overall.get("unmeasured"):
         outcomes_str = ", ".join(f"{k} {v}" for k, v in sorted((overall.get("outcomes") or {}).items()))

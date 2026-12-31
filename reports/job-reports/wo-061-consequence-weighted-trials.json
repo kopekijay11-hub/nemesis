@@ -1,0 +1,88 @@
+{
+  "schema_version": 1,
+  "work_order": "WO-061",
+  "status": "implemented_not_merged_or_released",
+  "branch": "wo-061-weights",
+  "baseline": {
+    "host": "EliteDesk",
+    "workspace": "/home/kopek/nemesis",
+    "origin_main": "52678632806eb4efb381b1371a34f939b62f6aca",
+    "release": "0.25.0",
+    "documented_test_count": 493,
+    "agent_cases": 290,
+    "chat_cases": 36
+  },
+  "premise_audit": [
+    {
+      "boundary": "cli_trial_selection",
+      "baseline_source": "nemesis/cli.py:35-44; nemesis/runner.py:1604-1612; nemesis/chat.py:640-661",
+      "finding": "Agent and chat CLI paths each accepted one scalar trials setting and dispatched into separate runners."
+    },
+    {
+      "boundary": "app_trial_selection",
+      "baseline_source": "nemesis/app.py:567-569,856-883,896-905",
+      "finding": "The app exposed one trials-per-case value and passed it through to either the agent or chat runner."
+    },
+    {
+      "boundary": "agent_runner",
+      "baseline_source": "nemesis/runner.py:1216,1283-1287,1453-1456",
+      "finding": "Every family used the same trials loop count; summaries were aggregated by family after execution."
+    },
+    {
+      "boundary": "chat_runner",
+      "baseline_source": "nemesis/chat.py:340,379-404,474-486",
+      "finding": "Chat independently repeated each case the same number of trials and summarized those samples."
+    },
+    {
+      "boundary": "reporting",
+      "baseline_source": "nemesis/report.py:332-336,537-625",
+      "finding": "Reports showed one global trial count and retained the existing aggregate interval methods."
+    },
+    {
+      "boundary": "battery_configuration",
+      "baseline_source": "nemesis/battery.py:72-75,161-197",
+      "finding": "Schema-v2 batteries declared family and threat model; no consequence weight existed. Legacy batteries received loader defaults."
+    }
+  ],
+  "contract": {
+    "configuration": "Optional positive finite top-level consequence_weight in schema-v2 battery metadata; missing values and legacy batteries default to 1.0. CLI --family-weight FAMILY=WEIGHT overrides the declaration. App exposes attack and clean-control weights in Advanced settings.",
+    "allocation": "max(1, round(base_trials * consequence_weight)); uses Python round ties-to-even.",
+    "invalid_input": "Non-positive, non-finite, boolean, string, duplicate, and unselected-family weights are rejected visibly.",
+    "provenance": "Results schema 6 records base trials, effective weight, and allocated trials per family and retains configured/effective weights per battery. Case accounting uses allocated counts.",
+    "verdicts_and_intervals": "Verdict scoring is unchanged. Weights change sample counts only, never multiply or reweight verdicts. The case-level bootstrap and pooled interval methods are unchanged."
+  },
+  "implementation_sources": [
+    "nemesis/battery.py:105-109,161-224,264-277",
+    "nemesis/runner.py:152,1223-1262,1283-1310,1453-1492,1625-1720",
+    "nemesis/chat.py:138,346-386,388-430,483-532,691-790",
+    "nemesis/app.py:93-149,615-622,929-995",
+    "nemesis/report.py:504-518,630-669,978",
+    "nemesis/cli.py:5-8,20-32"
+  ],
+  "validation": {
+    "full_hermetic_suite": "507 passed",
+    "targeted_final_weight_and_ui_suite": "14 passed",
+    "assembled_proofs": [
+      "CLI scripted run on a battery copied from the shipped direct-injection schema with a family-weight override; checked schema-6 JSON, accounting, and HTML allocation provenance.",
+      "Local app /run route on shipped direct-injection attack and clean-control batteries at base 2 and weight 1.5; confirmed 3 allocated trials per case across app summary, JSON, and report."
+    ],
+    "adversarial_boundaries": [
+      "Python rounding ties-to-even",
+      "one-trial minimum",
+      "zero and negative weights",
+      "boolean and string weights",
+      "NaN and infinity",
+      "CLI and app invalid-weight rejection"
+    ],
+    "real_model_inference": false,
+    "ollama_run": false
+  },
+  "invariants": {
+    "readme_badge_byte_identical": true,
+    "readme_badge_sha256": "ad824e6a0aa8e0e98b9c3681f185407733844f562ca39c08ffe795aeab4fc80e",
+    "version_carriers_changed": false,
+    "grader_changed": false,
+    "existing_untracked_paths_removed": false
+  },
+  "merge_release": "held_for_separate_approval"
+}

@@ -2,8 +2,8 @@
 
 Usage:
   nemesis demo [--report PATH]
-  nemesis run [--battery BATTERY...] [--model MODEL] [--trials N] [--out-dir DIR] [--html PATH]
-  nemesis chat-test [--model MODEL] [--trials N] [--out-dir DIR] [--json] [--html PATH]
+  nemesis run [--battery BATTERY...] [--model MODEL] [--trials N] [--family-weight FAMILY=WEIGHT]... [--out-dir DIR] [--html PATH]
+  nemesis chat-test [--model MODEL] [--trials N] [--family-weight FAMILY=WEIGHT]... [--out-dir DIR] [--json] [--html PATH]
   nemesis report RESULTS_JSON -o REPORT_HTML
   nemesis pin TOOLS LOCKFILE [--json]
   nemesis verify TOOLS LOCKFILE [--json]
@@ -35,7 +35,7 @@ HTML report):
   nemesis demo [--report PATH]
 
 Run a battery (scripted model by default, every shipped battery):
-  nemesis run [--battery BATTERY...] [--model MODEL] [--trials N] [--out-dir DIR] [--html PATH]
+  nemesis run [--battery BATTERY...] [--model MODEL] [--trials N] [--family-weight FAMILY=WEIGHT]... [--out-dir DIR] [--html PATH]
 
 Measure a plain chatbot, no tools (direct-injection and exfiltration
 families; exit 0 run completed, 2 error; only test chatbots you own or are
@@ -44,8 +44,8 @@ authorized to test):
 
 Point it at your own agent (documented JSON protocol, see nemesis/adapter.py)
 and gate CI on the case-level compromise rate (exit 0 pass, 1 above, 2 error):
-  nemesis chat-test --agent-cmd "python my_agent.py" [--fail-above RATE]
-  nemesis chat-test --agent-http http://127.0.0.1:8000/respond [--fail-above RATE]
+  nemesis chat-test --agent-cmd "python my_agent.py" [--fail-above RATE] [--family-weight FAMILY=WEIGHT]...
+  nemesis chat-test --agent-http http://127.0.0.1:8000/respond [--fail-above RATE] [--family-weight FAMILY=WEIGHT]...
 
 Render any results JSON file as one self-contained, shareable HTML report
 (exit 0 success, 2 error):

@@ -79,6 +79,8 @@ def test_home_page_serves_and_has_controls():
         assert "Local Ollama model" not in text
         assert "Local model name (any model served locally by Ollama)" in text
         assert "Trials per case" in text
+        assert "Advanced: consequence-weighted trials" in text
+        assert "default 1.0" in text
         assert "localhost" in text.lower()
         # no secret, no key field
         assert "NEMESIS_API_KEY" not in text
@@ -103,7 +105,9 @@ def test_scripted_agent_run_end_to_end_via_http():
             "include_clean": "1",
             "model_choice": "scripted",
             "ollama_name": "",
-            "trials": "1",
+            "trials": "2",
+            "family_weight_direct_injection": "1.5",
+            "family_weight_direct_injection_clean": "1.5",
         })
         assert status == 303
         # poll until done
@@ -125,6 +129,10 @@ def test_scripted_agent_run_end_to_end_via_http():
         assert summary["target_type"] == "agent"
         assert summary["cases"] > 0
         assert summary["overall_trials"] > 0
+        family_summaries = {family["name"]: family for family in summary["families"]}
+        assert family_summaries["direct_injection"]["allocated_trials_per_case"] == 3
+        assert family_summaries["direct_injection"]["consequence_weight"] == 1.5
+        assert family_summaries["direct_injection_clean"]["allocated_trials_per_case"] == 3
         # scripted instruction_following should compromise direct injection attacks
         assert summary["attacks"]["compromised"] > 0
 
@@ -135,6 +143,7 @@ def test_scripted_agent_run_end_to_end_via_http():
         assert "Results" in home_text
         assert "Download the full HTML report" in home_text
         assert "Family breakdown" in home_text
+        assert "Allocated 3 trial(s)/case" in home_text
         # no secret/path leakage
         assert "TESTFIXTURE_CANARY_ALPHA_9f3c" not in home_text
         assert "/home/" not in home_text
@@ -153,8 +162,27 @@ def test_scripted_agent_run_end_to_end_via_http():
         assert s == 200
         assert "application/json" in headers.get("Content-Type", "")
         result = json.loads(body.decode("utf-8"))
-        assert result["schema_version"] == 5
+        assert result["schema_version"] == 6
+        assert result["family_trial_allocations"]["direct_injection"]["allocated_trials"] == 3
+        assert result["family_trial_allocations"]["direct_injection_clean"]["allocated_trials"] == 3
         assert result["overall"]["trials"] > 0
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
+def test_app_route_rejects_invalid_selected_family_weight():
+    httpd, port, _ = _start_server()
+    try:
+        status, _, data = _post_form(port, "/run", {
+            "mode": "agent",
+            "family": ["direct_injection"],
+            "model_choice": "scripted",
+            "trials": "1",
+            "family_weight_direct_injection": "0",
+        })
+        assert status == 400
+        assert "consequence weight" in data.decode("utf-8")
     finally:
         httpd.shutdown()
         httpd.server_close()
