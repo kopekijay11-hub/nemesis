@@ -41,7 +41,7 @@ def _load_project():
 def test_pyproject_name_and_version():
     project = _load_project()
     assert project["name"] == "nemesis-harness"
-    assert project["version"] == nemesis.__version__ == "0.25.0"
+    assert project["version"] == nemesis.__version__ == "0.26.0"
 
 
 def test_pyproject_classifiers_are_truthful_trove():
